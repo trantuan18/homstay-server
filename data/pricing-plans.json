@@ -1,6 +1,32 @@
 {
   "plans": [
     {
+      "id": "f37ded0f-bee5-49b2-bb91-8f433d19f667",
+      "name": "33ede",
+      "description": "",
+      "is_default": false,
+      "hourly_first_hours": 2,
+      "hourly_first_price": 259000,
+      "hourly_next_price": 69000,
+      "combo_4h_price": 359000,
+      "combo_6h_price": 416000,
+      "combo_8h_price": 479000,
+      "overnight_check_in": "22:00",
+      "overnight_check_out": "09:00",
+      "overnight_weekday_price": 409000,
+      "overnight_weekend_price": 509000,
+      "daily_check_in": "14:00",
+      "daily_check_out": "11:00",
+      "daily_weekday_price": 609000,
+      "daily_weekend_price": 699000,
+      "standard_guest_count": 2,
+      "extra_guest_fee": 100000,
+      "holiday_surcharge": 100000,
+      "flexible_rate_percent": 0,
+      "created_at": "2026-10-16T19:35:32.757Z",
+      "updated_at": "2026-10-16T19:35:32.757Z"
+    },
+    {
       "id": "5c4d6191-ce95-401a-a8a7-5b255208c21d",
       "name": "Bảng giá mùa lễ hội (Đã cập nhật)",
       "description": "",
@@ -46,7 +72,8 @@
       "extra_guest_fee": 120000,
       "holiday_surcharge": 150000,
       "created_at": "2026-10-12T17:50:41.336Z",
-      "updated_at": "2026-10-12T17:50:41.604Z"
+      "updated_at": "2026-10-16T19:35:21.188Z",
+      "flexible_rate_percent": 0
     },
     {
       "id": "default-plan-standard",
@@ -54,23 +81,25 @@
       "description": "Bảng giá tiêu chuẩn áp dụng cho giờ lẻ, qua đêm, ngày đêm và phụ thu khách thêm",
       "is_default": true,
       "hourly_first_hours": 2,
-      "hourly_first_price": 249000,
+      "hourly_first_price": 259000,
       "hourly_next_price": 69000,
       "combo_4h_price": 359000,
-      "combo_8h_price": 489000,
+      "combo_6h_price": 416000,
+      "combo_8h_price": 479000,
       "overnight_check_in": "22:00",
       "overnight_check_out": "09:00",
-      "overnight_weekday_price": 429000,
-      "overnight_weekend_price": 499000,
+      "overnight_weekday_price": 409000,
+      "overnight_weekend_price": 509000,
       "daily_check_in": "14:00",
       "daily_check_out": "11:00",
-      "daily_weekday_price": 599000,
+      "daily_weekday_price": 609000,
       "daily_weekend_price": 699000,
       "standard_guest_count": 2,
       "extra_guest_fee": 100000,
       "holiday_surcharge": 100000,
       "created_at": "2026-10-12T17:50:25.273Z",
-      "updated_at": "2026-10-12T17:50:25.276Z"
+      "updated_at": "2026-10-16T19:35:14.855Z",
+      "flexible_rate_percent": 0
     }
   ],
   "property_mappings": {

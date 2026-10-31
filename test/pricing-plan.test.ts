@@ -1,0 +1,316 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { pricingPlanService, PricingPlan } from "../src/services/pricing-plan.service.js";
+
+describe("Pricing Plan Service - Price Calculations", () => {
+  const plan: PricingPlan = {
+    id: "test-standard-plan",
+    name: "Bảng giá tiêu chuẩn test",
+    hourly_first_hours: 2,
+    hourly_first_price: 259000,
+    hourly_next_price: 69000,
+    combo_4h_price: 359000,
+    combo_6h_price: 416000,
+    combo_8h_price: 479000,
+    overnight_check_in: "22:00",
+    overnight_check_out: "09:00",
+    overnight_weekday_price: 409000,
+    overnight_weekend_price: 509000,
+    daily_check_in: "14:00",
+    daily_check_out: "11:00",
+    daily_weekday_price: 609000,
+    daily_weekend_price: 699000,
+    standard_guest_count: 2,
+    extra_guest_fee: 100000,
+    holiday_surcharge: 100000,
+    flexible_rate_percent: 0,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+
+  // Case 1: Giờ lẻ 2h (15h - 17h) = 259,000
+  it("Scenario 1: Hourly 2h (15:00 - 17:00) = 259.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T15:00:00"),
+      endAt: new Date("2026-10-15T17:00:00"),
+    });
+    assert.equal(res.subtotal, 259000);
+    assert.equal(res.stay_type, "HOURLY");
+  });
+
+  // Case 2: Giờ lẻ 3h (15h - 18h) = 259k + 69k = 328,000
+  it("Scenario 2: Hourly 3h (15:00 - 18:00) = 328.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T15:00:00"),
+      endAt: new Date("2026-10-15T18:00:00"),
+    });
+    assert.equal(res.subtotal, 328000);
+  });
+
+  // Case 3: Combo 4h (15h - 19h) = 359,000
+  it("Scenario 3: Combo 4h (15:00 - 19:00) = 359.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T15:00:00"),
+      endAt: new Date("2026-10-15T19:00:00"),
+    });
+    assert.equal(res.subtotal, 359000);
+  });
+
+  // Case 4: Combo 6h (15h - 21h) = 416,000
+  it("Scenario 4: Combo 6h (15:00 - 21:00) = 416.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T15:00:00"),
+      endAt: new Date("2026-10-15T21:00:00"),
+    });
+    assert.equal(res.subtotal, 416000);
+  });
+
+  // Case 5: Combo 6h + 2h lẻ (13h - 21h, 8 tiếng) = 416k + 138k = 554,000
+  it("Scenario 5: Combo 6h + 2h lẻ (13:00 - 21:00) = 554.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T13:00:00"),
+      endAt: new Date("2026-10-15T21:00:00"),
+    });
+    assert.equal(res.subtotal, 554000);
+  });
+
+  // Case 6: Combo 10h - 15h (5h lẻ/combo) = 485,000
+  it("Scenario 6: 10:00 - 15:00 (5h) = 485.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T10:00:00"),
+      endAt: new Date("2026-10-15T15:00:00"),
+    });
+    assert.equal(res.subtotal, 485000);
+  });
+
+  // Case 7: Combo ban ngày (10h - 19h) = 479,000
+  it("Scenario 7: Combo ban ngày 10:00 - 19:00 = 479.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T10:00:00"),
+      endAt: new Date("2026-10-15T19:00:00"),
+    });
+    assert.equal(res.subtotal, 479000);
+  });
+
+  // Case 8: Combo ban ngày + 2h lẻ (10h - 21h) = 479k + 138k = 617,000
+  it("Scenario 8: Combo 479k + 2h lẻ (10:00 - 21:00) = 617.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T10:00:00"),
+      endAt: new Date("2026-10-15T21:00:00"),
+    });
+    assert.equal(res.subtotal, 617000);
+  });
+
+  // Case 9: Combo ban ngày + 2h lẻ (12h - 21h) = 479k + 138k = 617,000
+  it("Scenario 9: Combo 479k + 2h lẻ (12:00 - 21:00) = 617.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T12:00:00"),
+      endAt: new Date("2026-10-15T21:00:00"),
+    });
+    assert.equal(res.subtotal, 617000);
+  });
+
+  // Case 10: Combo ban ngày + 3h lẻ (14h - 22h) = 479k + 207k = 686,000
+  it("Scenario 10: Combo 479k + 3h lẻ (14:00 - 22:00) = 686.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T14:00:00"),
+      endAt: new Date("2026-10-15T22:00:00"),
+    });
+    assert.equal(res.subtotal, 686000);
+  });
+
+  // Case 11: Qua đêm ngày thường (22h - 09h, T5 sang T6) = 409,000
+  it("Scenario 11: Overnight weekday 22:00 - 09:00 = 409.000₫", () => {
+    // 2026-10-15 is Thursday
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T22:00:00"),
+      endAt: new Date("2026-10-16T09:00:00"),
+    });
+    assert.equal(res.subtotal, 409000);
+    assert.equal(res.stay_type, "OVERNIGHT");
+  });
+
+  // Case 12: Qua đêm cuối tuần (22h - 09h, T6 sang T7) = 509,000
+  it("Scenario 12: Overnight weekend 22:00 - 09:00 (Friday night) = 509.000₫", () => {
+    // 2026-10-16 is Friday
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-16T22:00:00"),
+      endAt: new Date("2026-10-17T09:00:00"),
+    });
+    assert.equal(res.subtotal, 509000);
+    assert.equal(res.stay_type, "OVERNIGHT");
+  });
+
+  // Case 13: Qua đêm + 3h lẻ (22h - 12h) = 409k + 207k = 616,000
+  it("Scenario 13: Overnight + 3h lẻ (22:00 - 12:00) = 616.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T22:00:00"),
+      endAt: new Date("2026-10-16T12:00:00"),
+    });
+    assert.equal(res.subtotal, 616000);
+  });
+
+  // Case 14: Qua đêm + combo 479k (22h - 18h) = 409k + 479k = 888,000
+  it("Scenario 14: Overnight + combo 479k (22:00 - 18:00) = 888.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T22:00:00"),
+      endAt: new Date("2026-10-16T18:00:00"),
+    });
+    assert.equal(res.subtotal, 888000);
+  });
+
+  // Case 15: Qua đêm + combo 479k + 2h lẻ (23h - 21h) = 409k + 479k + 138k = 1,026,000
+  it("Scenario 15: Overnight + combo 479k + 2h lẻ (23:00 - 21:00) = 1.026.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T23:00:00"),
+      endAt: new Date("2026-10-16T21:00:00"),
+    });
+    assert.equal(res.subtotal, 1026000);
+  });
+
+  // Case 16: Ngày thường (14h - 11h, T5 sang T6) = 609,000
+  it("Scenario 16: Daily weekday (14:00 - 11:00) = 609.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T14:00:00"),
+      endAt: new Date("2026-10-16T11:00:00"),
+    });
+    assert.equal(res.subtotal, 609000);
+    assert.equal(res.stay_type, "DAILY");
+  });
+
+  // Case 17: Ngày cuối tuần (14h - 11h, T6 sang T7) = 699,000
+  it("Scenario 17: Daily weekend (14:00 - 11:00 Friday night) = 699.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-16T14:00:00"),
+      endAt: new Date("2026-10-17T11:00:00"),
+    });
+    assert.equal(res.subtotal, 699000);
+  });
+
+  // Case 18: Ngày thường + 2h sớm (12h - 11h) = 609k + 138k = 747,000
+  it("Scenario 18: Daily + 2h early (12:00 - 11:00) = 747.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T12:00:00"),
+      endAt: new Date("2026-10-16T11:00:00"),
+    });
+    assert.equal(res.subtotal, 747000);
+  });
+
+  // Case 19: Ngày thường + 4h muộn (14h - 15h) = 609k + 276k = 885,000
+  it("Scenario 19: Daily + 4h late (14:00 - 15:00) = 885.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T14:00:00"),
+      endAt: new Date("2026-10-16T15:00:00"),
+    });
+    assert.equal(res.subtotal, 885000);
+  });
+
+  // Case 20: Ngày thường + combo 479k (14h - 19h) = 609k + 479k = 1,088,000
+  it("Scenario 20: Daily + combo 479k (14:00 - 19:00) = 1.088.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T14:00:00"),
+      endAt: new Date("2026-10-16T19:00:00"),
+    });
+    assert.equal(res.subtotal, 1088000);
+  });
+
+  // Case 21: Ngày thường + combo 479k + 2h lẻ (14h - 21h) = 609k + 479k + 138k = 1,226,000
+  it("Scenario 21: Daily + combo 479k + 2h lẻ (14:00 - 21:00) = 1.226.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T14:00:00"),
+      endAt: new Date("2026-10-16T21:00:00"),
+    });
+    assert.equal(res.subtotal, 1226000);
+  });
+
+  // Case 22: Ngày thường + combo 479k + 3h lẻ (14h - 22h) = 609k + 479k + 207k = 1,295,000
+  it("Scenario 22: Daily + combo 479k + 3h lẻ (14:00 - 22:00) = 1.295.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T14:00:00"),
+      endAt: new Date("2026-10-16T22:00:00"),
+    });
+    assert.equal(res.subtotal, 1295000);
+  });
+
+  // Multi-day calculation
+  it("Scenario 23: Multi-day 2 weekday nights = 2 * 609k = 1.218.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-13T14:00:00"),
+      endAt: new Date("2026-10-15T11:00:00"),
+    });
+    assert.equal(res.subtotal, 1218000);
+    assert.equal(res.stay_type, "MULTI_DAY");
+    assert.equal(res.nights_count, 2);
+  });
+
+  // Extra guest surcharge
+  it("Scenario 24: Extra guests fee (4 guests with standard 2) = +200.000₫", () => {
+    const res = pricingPlanService.calculatePrice(plan, {
+      startAt: new Date("2026-10-15T15:00:00"),
+      endAt: new Date("2026-10-15T17:00:00"),
+      guestCount: 4,
+    });
+    assert.equal(res.extra_guest_count, 2);
+    assert.equal(res.extra_guest_fee, 200000);
+    assert.equal(res.total, 259000 + 200000);
+  });
+
+  // Flexible rate percent
+  it("Scenario 25: Flexible rate percent (+10% on 259k = +25.900₫)", () => {
+    const flexPlan: PricingPlan = { ...plan, flexible_rate_percent: 10 };
+    const res = pricingPlanService.calculatePrice(flexPlan, {
+      startAt: new Date("2026-10-15T15:00:00"),
+      endAt: new Date("2026-10-15T17:00:00"),
+    });
+    assert.equal(res.base_subtotal, 259000);
+    assert.equal(res.flexible_rate_adjustment, 25900);
+    assert.equal(res.subtotal, 284900);
+    assert.equal(res.total, 284900);
+  });
+});
+
+describe("Pricing Plan Service - Store & CRUD", () => {
+  it("lists existing plans and contains default plan", () => {
+    const plans = pricingPlanService.list();
+    assert.ok(Array.isArray(plans));
+    assert.ok(plans.length >= 1);
+    const defaultPlan = pricingPlanService.getDefaultPlan();
+    assert.ok(defaultPlan !== null);
+    assert.equal(defaultPlan?.is_default, true);
+  });
+
+  it("creates, updates, retrieves, and removes a plan", () => {
+    const created = pricingPlanService.create({
+      name: "Temporary Test Plan",
+      hourly_first_hours: 2,
+      hourly_first_price: 200000,
+      hourly_next_price: 50000,
+    });
+
+    assert.ok(created.id);
+    assert.equal(created.name, "Temporary Test Plan");
+    assert.equal(created.hourly_first_price, 200000);
+
+    const retrieved = pricingPlanService.getById(created.id);
+    assert.equal(retrieved?.id, created.id);
+
+    const updated = pricingPlanService.update(created.id, {
+      name: "Updated Test Plan",
+      hourly_first_price: 220000,
+    });
+    assert.equal(updated?.name, "Updated Test Plan");
+    assert.equal(updated?.hourly_first_price, 220000);
+
+    // Property plan mapping
+    pricingPlanService.setPropertyPlan("test-prop-id-123", created.id);
+    assert.equal(pricingPlanService.getPropertyPlanId("test-prop-id-123"), created.id);
+    assert.equal(pricingPlanService.getPropertyPlan("test-prop-id-123")?.id, created.id);
+
+    // Remove
+    const removed = pricingPlanService.remove(created.id);
+    assert.equal(removed, true);
+    assert.equal(pricingPlanService.getById(created.id), null);
+    // Property mapping is cleaned up automatically
+    assert.equal(pricingPlanService.getPropertyPlanId("test-prop-id-123"), null);
+  });
+});

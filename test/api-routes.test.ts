@@ -1,0 +1,44 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { buildApp } from "../src/app.js";
+
+describe("API Routes Integration Tests", () => {
+  it("GET /health returns 200 with service information", async () => {
+    const app = await buildApp();
+    const response = await app.inject({
+      method: "GET",
+      url: "/health",
+    });
+
+    assert.equal(response.statusCode, 200);
+    const body = JSON.parse(response.body);
+    assert.equal(body.success, true);
+    assert.equal(body.service, "homestay-server");
+    assert.ok(body.timestamp);
+    await app.close();
+  });
+
+  it("GET /api/admin/pricing-plans requires authentication", async () => {
+    const app = await buildApp();
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/admin/pricing-plans",
+    });
+
+    // Without Authorization header, authenticate middleware responds with 401
+    assert.equal(response.statusCode, 401);
+    await app.close();
+  });
+
+  it("POST /api/admin/pricing-plans requires authentication", async () => {
+    const app = await buildApp();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/admin/pricing-plans",
+      payload: { name: "Unauthorized Plan" },
+    });
+
+    assert.equal(response.statusCode, 401);
+    await app.close();
+  });
+});

@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { fileURLToPath } from "url";
 import { supabaseAdmin } from "../lib/supabase.js";
 
 export interface PricingPlan {
@@ -11,25 +12,26 @@ export interface PricingPlan {
 
   // Giờ lẻ & combo lẻ
   hourly_first_hours: number; // e.g. 2
-  hourly_first_price: number; // e.g. 249000
+  hourly_first_price: number; // e.g. 259000
   hourly_next_price: number; // e.g. 69000
   combo_4h_price: number; // e.g. 359000
-  combo_8h_price: number; // e.g. 489000
+  combo_6h_price: number; // e.g. 416000 (hoặc 399000)
+  combo_8h_price: number; // e.g. 479000 (combo 10h-19h)
 
   // Giá qua đêm (22h - 9h)
   overnight_check_in: string; // "22:00"
   overnight_check_out: string; // "09:00"
-  overnight_weekday_price: number; // 429000
-  overnight_weekend_price: number; // 499000
+  overnight_weekday_price: number; // 409000
+  overnight_weekend_price: number; // 509000
 
   // Combo ngày đêm (14h - 11h)
   daily_check_in: string; // "14:00"
   daily_check_out: string; // "11:00"
-  daily_weekday_price: number; // 599000
+  daily_weekday_price: number; // 609000
   daily_weekend_price: number; // 699000
 
   // Phụ thu & số người
-  standard_guest_count: number; // 3
+  standard_guest_count: number; // 2
   extra_guest_fee: number; // 100000 / người / phòng / đêm
   holiday_surcharge: number; // 100000 / phòng / đêm
 
@@ -45,7 +47,8 @@ interface PricingStore {
   property_mappings: Record<string, string>; // property_id -> pricing_plan_id
 }
 
-const DATA_FILE = path.resolve(process.cwd(), "data", "pricing-plans.json");
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_FILE = path.resolve(__dirname, "../../data/pricing-plans.json");
 
 const defaultInitialPlan: PricingPlan = {
   id: "default-plan-standard",
@@ -53,17 +56,18 @@ const defaultInitialPlan: PricingPlan = {
   description: "Bảng giá tiêu chuẩn áp dụng cho giờ lẻ, qua đêm, ngày đêm và phụ thu khách thêm",
   is_default: true,
   hourly_first_hours: 2,
-  hourly_first_price: 249000,
+  hourly_first_price: 259000,
   hourly_next_price: 69000,
   combo_4h_price: 359000,
-  combo_8h_price: 489000,
+  combo_6h_price: 416000,
+  combo_8h_price: 479000,
   overnight_check_in: "22:00",
   overnight_check_out: "09:00",
-  overnight_weekday_price: 429000,
-  overnight_weekend_price: 499000,
+  overnight_weekday_price: 409000,
+  overnight_weekend_price: 509000,
   daily_check_in: "14:00",
   daily_check_out: "11:00",
-  daily_weekday_price: 599000,
+  daily_weekday_price: 609000,
   daily_weekend_price: 699000,
   standard_guest_count: 2,
   extra_guest_fee: 100000,
@@ -136,6 +140,10 @@ export const pricingPlanService = {
     return store.plans.find((p) => p.is_default) || store.plans[0] || null;
   },
 
+  getDefaultPlan(): PricingPlan | null {
+    return this.getDefault();
+  },
+
   create(payload: Partial<PricingPlan>): PricingPlan {
     const store = readStore();
     const id = crypto.randomUUID();
@@ -153,19 +161,20 @@ export const pricingPlanService = {
       description: payload.description?.trim() || "",
       is_default: Boolean(payload.is_default),
       hourly_first_hours: Number(payload.hourly_first_hours) || 2,
-      hourly_first_price: Number(payload.hourly_first_price) || 249000,
+      hourly_first_price: Number(payload.hourly_first_price) || 259000,
       hourly_next_price: Number(payload.hourly_next_price) || 69000,
       combo_4h_price: Number(payload.combo_4h_price) || 359000,
-      combo_8h_price: Number(payload.combo_8h_price) || 489000,
+      combo_6h_price: Number(payload.combo_6h_price) || 416000,
+      combo_8h_price: Number(payload.combo_8h_price) || 479000,
       overnight_check_in: payload.overnight_check_in || "22:00",
       overnight_check_out: payload.overnight_check_out || "09:00",
-      overnight_weekday_price: Number(payload.overnight_weekday_price) || 429000,
-      overnight_weekend_price: Number(payload.overnight_weekend_price) || 499000,
+      overnight_weekday_price: Number(payload.overnight_weekday_price) || 409000,
+      overnight_weekend_price: Number(payload.overnight_weekend_price) || 509000,
       daily_check_in: payload.daily_check_in || "14:00",
       daily_check_out: payload.daily_check_out || "11:00",
-      daily_weekday_price: Number(payload.daily_weekday_price) || 599000,
+      daily_weekday_price: Number(payload.daily_weekday_price) || 609000,
       daily_weekend_price: Number(payload.daily_weekend_price) || 699000,
-      standard_guest_count: Number(payload.standard_guest_count) || 3,
+      standard_guest_count: Number(payload.standard_guest_count) || 2,
       extra_guest_fee: Number(payload.extra_guest_fee) || 100000,
       holiday_surcharge: Number(payload.holiday_surcharge) || 100000,
       flexible_rate_percent: Number(payload.flexible_rate_percent) || 0,
@@ -286,127 +295,197 @@ export const pricingPlanService = {
     const dStart = new Date(startAt.getFullYear(), startAt.getMonth(), startAt.getDate());
     const dEnd = new Date(endAt.getFullYear(), endAt.getMonth(), endAt.getDate());
     const calendarDaysDiff = Math.max(0, Math.round((dEnd.getTime() - dStart.getTime()) / (1000 * 60 * 60 * 24)));
+    // -------------------------------------------------------------
+    // TÍNH TOÁN CÔNG THỨC THEO BẢNG GIÁ & CÁC TRƯỜNG HỢP (ẢNH 1 & 2)
+    // -------------------------------------------------------------
+    // Helper tính giá theo giờ / combo trong 1 khoảng thời gian
+    const getHourlyOrComboPrice = (h: number, sHour: number, eHour: number) => {
+      if (h <= 0) return { price: 0, label: "" };
 
-    // 1. Kiểm tra hình thức thuê THEO NGÀY ĐÊM (Daily stay hoặc Multi-day stay)
-    // Áp dụng khi khách ở >= 24h, hoặc có chuyển ngày và thời lượng >= 16h, hoặc rơi vào khung check-in trưa/chiều (12h-16h) và check-out trưa hôm sau (9h-14h)
-    const isDailyOrMultiDay =
-      durationHours >= 24 ||
-      (calendarDaysDiff >= 1 && durationHours >= 16) ||
-      (calendarDaysDiff >= 1 && startHour >= 12 && startHour <= 16 && endHour >= 9 && endHour <= 14);
+      const comboDaytimePrice = plan.combo_8h_price || 479000;
+      const combo6hPrice = plan.combo_6h_price || 416000;
+      const combo4hPrice = plan.combo_4h_price || 359000;
+      const firstHoursPrice = plan.hourly_first_price || 259000;
+      const nextHourPrice = plan.hourly_next_price || 69000;
 
-    // 2. Kiểm tra hình thức thuê QUA ĐÊM (Overnight)
-    // Nhận phòng tối/đêm (>= 20:00 hoặc <= 02:00 sáng hôm sau), trả phòng sáng hôm sau (<= 12:00 trưa), thời lượng 6h - 15h
-    const isOvernightTime =
-      !isDailyOrMultiDay &&
-      calendarDaysDiff >= 1 &&
-      (startHour >= 20 || startHour <= 2) &&
-      endHour >= 6 &&
-      endHour <= 12 &&
-      durationHours >= 6 &&
-      durationHours <= 15;
-
-    if (isDailyOrMultiDay) {
-      // Số đêm lưu trú: tối thiểu 1 đêm
-      nightsCount = Math.max(1, calendarDaysDiff);
-      if (durationHours > nightsCount * 24 + 4) {
-        nightsCount = Math.ceil(durationHours / 24);
-      }
-
-      stayType = nightsCount > 1 ? "MULTI_DAY" : "DAILY";
-      let weekdayNights = 0;
-      let weekendNights = 0;
-
-      // Duyệt qua từng đêm để tính giá chuẩn xác từng đêm theo ngày thường vs cuối tuần
-      for (let i = 0; i < nightsCount; i++) {
-        const nightDate = new Date(dStart.getTime() + i * 24 * 60 * 60 * 1000);
-        if (isWeekendNight(nightDate)) {
-          weekendNights++;
-          baseSubtotal += (plan.daily_weekend_price || plan.daily_weekday_price || 0);
-        } else {
-          weekdayNights++;
-          baseSubtotal += (plan.daily_weekday_price || 0);
+      // 1. Combo 6h (416k) & combo 6h + lẻ: ví dụ 15h - 21h (6h), 13h - 21h (8h: combo 6h + 2h lẻ = 554k)
+      // Lưu ý: Combo 6h áp dụng khi kết thúc muộn nhất là 21h (15h-21h, 13h-21h).
+      // Khi kết thúc 22h (ví dụ 14h - 22h), áp dụng combo 479k + 3h lẻ = 686k
+      if (sHour >= 13 && eHour <= 21 && h >= 5.5 && h <= 8.5) {
+        if (Math.round(h) === 6) {
+          return { price: combo6hPrice, label: "combo 6h" };
         }
+        const extraH = Math.ceil(h - 6);
+        return {
+          price: combo6hPrice + extraH * nextHourPrice,
+          label: `combo 6h + ${extraH}h lẻ`,
+        };
       }
 
-      if (nightsCount === 1) {
-        const isWk = weekendNights > 0;
-        ruleLabel = `Combo ngày đêm (${isWk ? "Cuối tuần T6-CN" : "Trong tuần T2-T5"})`;
-      } else {
-        ruleLabel = `Theo ngày (${nightsCount} đêm: ${weekdayNights} ngày thường, ${weekendNights} cuối tuần)`;
-      }
-
-      // Xử lý phụ thu trả muộn / nhận sớm cho gói ngày đêm nếu vượt quá 2 tiếng
-      const expectedCheckIn = 14;
-      const expectedCheckOut = 12;
-      const earlyHours = startHour < expectedCheckIn ? Math.max(0, expectedCheckIn - startHour) : 0;
-      const lateHours = endHour > expectedCheckOut ? Math.max(0, endHour - expectedCheckOut) : 0;
-      const extraStayHours = Math.max(0, Math.round(durationHours - nightsCount * 22));
-
-      if (extraStayHours >= 2 && nightsCount === 1 && earlyHours + lateHours > 0) {
-        const extraHoursCharge = Math.min(
-          (earlyHours + lateHours) * (plan.hourly_next_price || 50000),
-          Math.round((plan.daily_weekday_price || 500000) * 0.5) // tối đa 50% tiền phòng
-        );
-        if (extraHoursCharge > 0) {
-          baseSubtotal += extraHoursCharge;
-          ruleLabel += ` + Phụ trội giờ (${earlyHours + lateHours}h)`;
+      // 2. Nếu thời gian rơi vào hoặc bao gồm khung ban ngày 10h - 19h (9 tiếng) hoặc từ 10h - 21h, 12h - 21h, 14h - 19h, 14h - 22h...
+      // Khung combo 479k: 10h - 19h (hoặc tính là combo ban ngày 479k + giờ lẻ vượt quá 19h)
+      if (h >= 5 && (sHour >= 10 && sHour <= 14) && (eHour >= 19 || h >= 8)) {
+        if (h <= 9 && eHour <= 19) {
+          return { price: comboDaytimePrice, label: "combo 479k" };
         }
+        const extraHours = Math.max(0, eHour - 19);
+        if (extraHours > 0) {
+          return {
+            price: comboDaytimePrice + extraHours * nextHourPrice,
+            label: `combo 479k + ${extraHours}h lẻ`,
+          };
+        }
+        return { price: comboDaytimePrice, label: "combo 479k" };
       }
-    } else if (isOvernightTime) {
+
+      // Trường hợp 10h - 15h (5h): ảnh 1 ghi "combo 6h + 1h lẻ" (tổng 5h lẻ so với 4h combo) hoặc combo 416k + 69k
+      if (h === 5 && sHour === 10) {
+        return { price: combo6hPrice + nextHourPrice, label: "combo 6h + 1h lẻ" };
+      }
+
+      // 3. Combo 4h (359k)
+      if (h >= 3.5 && h <= 4.5) {
+        return { price: combo4hPrice, label: "combo 4h" };
+      }
+
+      // 4. Giờ lẻ thông thường (259k/2h đầu + 69k/h tiếp theo)
+      if (h <= (plan.hourly_first_hours || 2)) {
+        return { price: firstHoursPrice, label: `${h}h lẻ` };
+      }
+      const extraH = Math.ceil(h - (plan.hourly_first_hours || 2));
+      return {
+        price: firstHoursPrice + extraH * nextHourPrice,
+        label: `${plan.hourly_first_hours}h đầu + ${extraH}h lẻ`,
+      };
+    };
+
+    // PHÂN LOẠI CÁC TRƯỜNG HỢP:
+    // Case A: Đặt theo ngày (Daily checkin 14h - checkout 11h hoặc tương tự qua 1 hay nhiều ngày)
+    // Case B: Đặt qua đêm (Overnight checkin 22h/23h - checkout 9h/11h/12h/18h/21h hôm sau)
+    // Case C: Trong ngày (Hourly / Combos)
+
+    const isStartOvernight = startHour >= 21 || startHour <= 3;
+    const isEndNextDayMorning = calendarDaysDiff === 1 && endHour <= 11;
+    const isMultiDayOvernight = calendarDaysDiff >= 2 && isStartOvernight;
+
+    if (calendarDaysDiff >= 1 && isStartOvernight) {
+      // -----------------------------------------------------------
+      // BẮT ĐẦU TỪ BAN ĐÊM (QUA ĐÊM + ...)
+      // -----------------------------------------------------------
       stayType = "OVERNIGHT";
       nightsCount = 1;
       const isWeekend = isWeekendNight(startAt);
-      baseSubtotal = isWeekend
-        ? (plan.overnight_weekend_price || plan.overnight_weekday_price || 0)
-        : (plan.overnight_weekday_price || 0);
-      ruleLabel = `Giá qua đêm (${isWeekend ? "Cuối tuần T6-CN" : "Trong tuần T2-T5"})`;
+      const overnightBasePrice = isWeekend
+        ? (plan.overnight_weekend_price || 509000)
+        : (plan.overnight_weekday_price || 409000);
+
+      // Case: 22h/23h ngày 1 -> 22h ngày 2/3 (qua đêm + 1 ngày + ...)
+      if (calendarDaysDiff === 2) {
+        // 22h ngày 16 -> 22h ngày 18 (2 ngày sau): "qua đêm + 1day + combo 479+3h lẻ"
+        const dayPrice = isWeekendNight(new Date(startAt.getTime() + 24 * 3600 * 1000))
+          ? (plan.daily_weekend_price || 699000)
+          : (plan.daily_weekday_price || 609000);
+        const dayPortion = getHourlyOrComboPrice(endHour > 11 ? endHour - 11 : 0, 11, endHour);
+
+        baseSubtotal = overnightBasePrice + dayPrice + dayPortion.price;
+        ruleLabel = `qua đêm + 1day + ${dayPortion.label || "lẻ"}`;
+      } else if (endHour <= 9) {
+        // Qua đêm đúng chuẩn (checkout <= 9h)
+        baseSubtotal = overnightBasePrice;
+        ruleLabel = `qua đêm (${isWeekend ? "Cuối tuần" : "Ngày thường"})`;
+      } else if (endHour <= 12) {
+        // Ví dụ: 22h -> 12h: "qua đêm + 3h lẻ" (checkout chuẩn 9h, trả 12h = muộn 3h)
+        const lateHours = endHour - 9;
+        const extraFee = lateHours * (plan.hourly_next_price || 69000);
+        baseSubtotal = overnightBasePrice + extraFee;
+        ruleLabel = `qua đêm + ${lateHours}h lẻ`;
+      } else if (endHour <= 19) {
+        // Ví dụ: 22h -> 18h: "qua đêm + combo 479k" (khách ở nối tiếp combo ban ngày)
+        const comboDaytime = plan.combo_8h_price || 479000;
+        baseSubtotal = overnightBasePrice + comboDaytime;
+        ruleLabel = "qua đêm + combo 479k";
+      } else {
+        // Ví dụ: 23h -> 21h hôm sau: "qua đêm + combo 479k + 2h lẻ" (19h đến 21h là 2h lẻ)
+        const comboDaytime = plan.combo_8h_price || 479000;
+        const extraHours = Math.max(0, endHour - 19);
+        const extraFee = extraHours * (plan.hourly_next_price || 69000);
+        baseSubtotal = overnightBasePrice + comboDaytime + extraFee;
+        ruleLabel = `qua đêm + combo 479k + ${extraHours}h lẻ`;
+      }
+    } else if (calendarDaysDiff >= 1 && (startHour >= 12 || calendarDaysDiff >= 2 || durationHours >= 20)) {
+      // -----------------------------------------------------------
+      // BẮT ĐẦU BAN NGÀY QUA HÔM SAU (THEO NGÀY ĐÊM 14h - 11h HOẶC NHIỀU NGÀY)
+      // -----------------------------------------------------------
+      stayType = calendarDaysDiff >= 2 ? "MULTI_DAY" : "DAILY";
+      nightsCount = calendarDaysDiff;
+
+      // Tính số đêm ngày thường và cuối tuần
+      let weekdayNights = 0;
+      let weekendNights = 0;
+      let totalDailyBase = 0;
+
+      for (let i = 0; i < calendarDaysDiff; i++) {
+        const nightDate = new Date(dStart.getTime() + i * 24 * 60 * 60 * 1000);
+        if (isWeekendNight(nightDate)) {
+          weekendNights++;
+          totalDailyBase += (plan.daily_weekend_price || 699000);
+        } else {
+          weekdayNights++;
+          totalDailyBase += (plan.daily_weekday_price || 609000);
+        }
+      }
+
+      // Kiểm tra nhận sớm và trả muộn so với khung chuẩn 14h - 11h
+      const earlyHours = startHour < 14 ? Math.max(0, 14 - startHour) : 0;
+      const lateHours = endHour > 11 ? Math.max(0, endHour - 11) : 0;
+
+      // Case: 18h ngày 16/10 -> 21h ngày 18/10 (2 days + combo 479k + 2h lẻ)
+      if (calendarDaysDiff >= 2 && lateHours >= 8) {
+        const remainingPortion = getHourlyOrComboPrice(lateHours, 11, endHour);
+        baseSubtotal = totalDailyBase + remainingPortion.price;
+        ruleLabel = `${calendarDaysDiff} day + ${remainingPortion.label}`;
+      } else if (lateHours === 0 && earlyHours === 0) {
+        // Đúng khung chuẩn 14h -> 11h
+        baseSubtotal = totalDailyBase;
+        ruleLabel = calendarDaysDiff === 1 ? "1 ngày" : `${calendarDaysDiff} ngày`;
+      } else if (lateHours === 0 && earlyHours > 0) {
+        // Nhận sớm: ví dụ 12h -> 11h hôm sau (1days + 2h sớm)
+        const earlyFee = earlyHours * (plan.hourly_next_price || 69000);
+        baseSubtotal = totalDailyBase + earlyFee;
+        ruleLabel = `1days + ${earlyHours}h sớm`;
+      } else if (earlyHours === 0 && lateHours <= 4) {
+        // Trả muộn ít: ví dụ 14h -> 15h hôm sau (1days + 4h muộn tính từ 11h)
+        const lateFee = lateHours * (plan.hourly_next_price || 69000);
+        baseSubtotal = totalDailyBase + lateFee;
+        ruleLabel = `1days + ${lateHours}h muộn`;
+      } else if (lateHours >= 5 && lateHours <= 8 && endHour <= 19) {
+        // Ví dụ: 14h -> 19h hôm sau: "1day + combo 479k"
+        const comboDaytime = plan.combo_8h_price || 479000;
+        baseSubtotal = totalDailyBase + comboDaytime;
+        ruleLabel = "1day + combo 479k";
+      } else if (lateHours > 8) {
+        // Ví dụ: 14h -> 21h hôm sau: "1day + combo 479k + 2h lẻ"
+        // Ví dụ: 14h -> 22h hôm sau: "1day + combo 479k + 3h lẻ"
+        const comboDaytime = plan.combo_8h_price || 479000;
+        const extraHours = Math.max(0, endHour - 19);
+        const extraFee = extraHours * (plan.hourly_next_price || 69000);
+        baseSubtotal = totalDailyBase + comboDaytime + extraFee;
+        ruleLabel = `1day + combo 479k + ${extraHours}h lẻ`;
+      } else {
+        // Nhận sau 14h và trả trước 11h: vẫn tính trọn ngày
+        // Ví dụ: 14h...21h ngày 16/10 -> 11h ngày 17/10: 1 ngày (609k)
+        baseSubtotal = totalDailyBase;
+        ruleLabel = "1 ngày";
+      }
     } else {
-      // 3. THUÊ THEO GIỜ LẺ & COMBO
+      // -----------------------------------------------------------
+      // TRONG NGÀY (HOURLY / COMBO LẺ)
+      // -----------------------------------------------------------
       stayType = "HOURLY";
       nightsCount = 0;
-
-      // Tính giá theo giờ lẻ tiêu chuẩn
-      let hourlyStandardPrice = 0;
-      if (durationHours <= plan.hourly_first_hours) {
-        hourlyStandardPrice = plan.hourly_first_price;
-      } else {
-        const extraHours = Math.ceil(durationHours - plan.hourly_first_hours);
-        hourlyStandardPrice = plan.hourly_first_price + extraHours * plan.hourly_next_price;
-      }
-
-      // Xem xét combo 4h và combo 8h nếu tiết kiệm hơn cho khách
-      let bestPrice = hourlyStandardPrice;
-      let bestRule = durationHours <= plan.hourly_first_hours
-        ? `Giờ lẻ (${plan.hourly_first_hours}h đầu)`
-        : `Giờ lẻ (${plan.hourly_first_hours}h đầu + ${Math.ceil(durationHours - plan.hourly_first_hours)}h tiếp theo)`;
-
-      if (durationHours >= 3.0 && durationHours <= 5.0 && plan.combo_4h_price) {
-        const extraOver4h = durationHours > 4 ? Math.ceil(durationHours - 4) * plan.hourly_next_price : 0;
-        const combo4hTotal = plan.combo_4h_price + extraOver4h;
-        if (combo4hTotal <= bestPrice) {
-          bestPrice = combo4hTotal;
-          bestRule = extraOver4h > 0 ? `Combo 4 giờ (+${Math.ceil(durationHours - 4)}h phụ trội)` : "Combo 4 giờ";
-        }
-      }
-
-      if (durationHours >= 6.5 && durationHours <= 9.5 && plan.combo_8h_price) {
-        const extraOver8h = durationHours > 8 ? Math.ceil(durationHours - 8) * plan.hourly_next_price : 0;
-        const combo8hTotal = plan.combo_8h_price + extraOver8h;
-        if (combo8hTotal <= bestPrice) {
-          bestPrice = combo8hTotal;
-          bestRule = extraOver8h > 0 ? `Combo 8 giờ (+${Math.ceil(durationHours - 8)}h phụ trội)` : "Combo 8 giờ";
-        }
-      }
-
-      // Trần giá (Price Cap): Tiền giờ không được vượt quá giá nguyên ngày đêm hôm đó
-      const dayCap = isWeekendNight(startAt) ? plan.daily_weekend_price : plan.daily_weekday_price;
-      if (dayCap && bestPrice > dayCap) {
-        bestPrice = dayCap;
-        bestRule = "Trọn gói trong ngày (Chạm mức tối đa ngày)";
-      }
-
-      baseSubtotal = bestPrice;
-      ruleLabel = bestRule;
+      const res = getHourlyOrComboPrice(durationHours, startHour, endHour);
+      baseSubtotal = res.price;
+      ruleLabel = res.label || `Giờ lẻ (${durationHours}h)`;
     }
 
     // 4. Điều chỉnh giá linh hoạt (% tăng hoặc giảm)

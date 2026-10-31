@@ -1,10 +1,12 @@
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
 import { supabaseAdmin } from "../lib/supabase.js";
 
 export type CleaningStatus = "UNCLEANED" | "CLEANED";
 
-const DATA_FILE = path.resolve(process.cwd(), "data", "booking-cleaning.json");
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_FILE = path.resolve(__dirname, "../../data/booking-cleaning.json");
 
 function readStore(): Record<string, CleaningStatus> {
   try {
