@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createUserSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
 
 import {
@@ -11,6 +11,27 @@ import {
 import { authenticate } from "../middleware/auth.js";
 import { pricingPlanService } from "../services/pricing-plan.service.js";
 import { cleaningStatusService } from "../services/cleaning-status.service.js";
+import { applyVoucher, voucherSchema } from "../services/booking-voucher.js";
+
+async function getBookingPrice(roomId: string, startAt: Date, endAt: Date, guestCount: number) {
+  const { data: room, error: roomError } = await supabaseAdmin
+    .from("rooms").select("property_id").eq("id", roomId).maybeSingle();
+  if (roomError) throw new Error(roomError.message);
+  if (!room) throw new Error("ROOM_NOT_AVAILABLE");
+
+  const plan = await pricingPlanService.getPropertyPlan(room.property_id);
+  if (plan) return pricingPlanService.calculatePrice(plan, { startAt, endAt, guestCount });
+
+  const { data, error } = await supabaseAdmin.rpc("calculate_booking_price", {
+    p_room_id: roomId,
+    p_start_at: startAt.toISOString(),
+    p_end_at: endAt.toISOString(),
+  });
+  if (error) throw new Error(error.message);
+  const price = Array.isArray(data) ? data[0] : data;
+  if (!price) throw new Error("Price calculation returned no result");
+  return { ...price, subtotal: Number(price.subtotal), discount: Number(price.discount), tax: Number(price.tax), total: Number(price.total) };
+}
 
 function getAccessToken(request: any): string {
   const authorization = request.headers.authorization;
@@ -128,6 +149,10 @@ export async function adminBookingsRoute(app: FastifyInstance) {
           guest_email,
           subtotal,
           discount,
+          voucher_type,
+          voucher_value,
+          voucher_amount,
+          voucher_price_breakdown,
           tax,
           total,
           currency,
@@ -218,6 +243,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
           properties: propertyNames.get(booking.property_id) ?? null,
           cleaning_status: cleaningStatusService.get(booking.id) || booking.cleaning_status || "UNCLEANED",
         };
+        if (b.voucher_price_breakdown) return { ...b, price_breakdown: b.voucher_price_breakdown };
         if (!b.property_id || !b.start_at || !b.end_at) {
           return b;
         }
@@ -299,7 +325,9 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         cleaning_status,
       };
       const propertyId = (data as any)?.property_id;
-      if (propertyId && (data as any)?.start_at && (data as any)?.end_at) {
+      if (data.voucher_price_breakdown) {
+        enriched.price_breakdown = data.voucher_price_breakdown;
+      } else if (propertyId && (data as any)?.start_at && (data as any)?.end_at) {
         const plan = await pricingPlanService.getPropertyPlan(propertyId);
         if (plan) {
           const calculated = pricingPlanService.calculatePrice(plan, {
@@ -324,12 +352,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
   // CREATE BOOKING FOR CUSTOMER
   // =========================================================
 
-  app.post(
-    "/api/admin/bookings",
-    {
-      preHandler: authenticate,
-    },
-    async (request, reply) => {
+  const createBookingHandler = async (request: FastifyRequest, reply: FastifyReply) => {
       const body = request.body as {
         user_id?: string;
         room_id?: string;
@@ -340,6 +363,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         guest_phone?: string;
         guest_email?: string;
         notes?: string;
+        voucher?: unknown;
       };
 
 
@@ -385,6 +409,52 @@ export async function adminBookingsRoute(app: FastifyInstance) {
 
       const accessToken = getAccessToken(request);
       const userSupabase = createUserSupabaseClient(accessToken);
+
+      if (body.voucher !== undefined || request.routeOptions.url === "/api/admin/bookings/with-voucher") {
+        const voucher = voucherSchema.safeParse(body.voucher);
+        if (!voucher.success) return reply.code(400).send({ success: false, message: "INVALID_VOUCHER" });
+
+        const { data: isAdmin, error: adminError } = await userSupabase.rpc("is_admin");
+        if (adminError || isAdmin !== true) {
+          return reply.code(403).send({ success: false, message: "Admin access required" });
+        }
+
+        let price;
+        try {
+          price = await getBookingPrice(body.room_id, startAt, endAt, guestCount);
+        } catch (error) {
+          const mapped = mapAdminError(error instanceof Error ? error.message : "Failed to calculate booking price");
+          return reply.code(mapped.status).send({ success: false, message: mapped.message });
+        }
+
+        const { data, error } = await supabaseAdmin.rpc("admin_create_booking_with_voucher", {
+          p_actor_id: request.user.id,
+          p_user_id: body.user_id ?? request.user.id,
+          p_room_id: body.room_id,
+          p_start_at: startAt.toISOString(),
+          p_end_at: endAt.toISOString(),
+          p_guest_count: guestCount,
+          p_guest_name: body.guest_name ?? null,
+          p_guest_phone: body.guest_phone ?? null,
+          p_guest_email: body.guest_email ?? null,
+          p_notes: body.notes ?? null,
+          p_voucher_type: voucher.data.type,
+          p_voucher_value: voucher.data.value,
+          p_price: price,
+        });
+
+        if (error) {
+          if (!error.code || !error.code.startsWith("P0")) {
+            request.log.error({ err: error }, "Could not create booking with voucher");
+            return reply.code(500).send({ success: false, message: "Could not save booking with voucher" });
+          }
+          const mapped = mapAdminError(error.message);
+          return reply.code(mapped.status).send({ success: false, message: mapped.message });
+        }
+        const booking = Array.isArray(data) ? data[0] : data;
+        if (!booking?.id) return reply.code(500).send({ success: false, message: "Booking result was unavailable" });
+        return reply.code(201).send({ success: true, data: { ...booking, price_breakdown: booking.voucher_price_breakdown } });
+      }
 
       let bookingUserId: string | undefined = body.user_id;
       if (!bookingUserId) {
@@ -480,8 +550,9 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         message: "Booking created successfully",
         data: finalBooking,
       });
-    },
-  );
+  };
+  app.post("/api/admin/bookings", { preHandler: authenticate }, createBookingHandler);
+  app.post("/api/admin/bookings/with-voucher", { preHandler: authenticate }, createBookingHandler);
 
   // =========================================================
   // UPDATE BOOKING STATUS
@@ -681,6 +752,8 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         start_at?: string;
         end_at?: string;
         guest_count?: string | number;
+        voucher_type?: string;
+        voucher_value?: string;
       };
 
       if (!query.room_id) {
@@ -713,62 +786,33 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         });
       }
 
-      // Check if room belongs to a property with an assigned pricing plan
-      const { data: roomData } = await supabaseAdmin
-        .from("rooms")
-        .select("property_id")
-        .eq("id", query.room_id)
-        .maybeSingle();
-
-      if (roomData?.property_id) {
-        const plan = await pricingPlanService.getPropertyPlan(roomData.property_id);
-        if (plan) {
-          const guestCount = Number((query as any).guest_count || 1);
-          const calculated = pricingPlanService.calculatePrice(plan, {
-            startAt,
-            endAt,
-            guestCount,
-          });
-          return {
-            success: true,
-            data: {
-              room_id: query.room_id,
-              ...calculated,
-            },
-          };
-        }
+      const guestCount = Number(query.guest_count ?? 1);
+      if (!Number.isInteger(guestCount) || guestCount <= 0) {
+        return reply.code(400).send({ success: false, message: "INVALID_GUEST_COUNT" });
       }
 
-      const { data, error } = await supabaseAdmin.rpc(
-        "calculate_booking_price",
-        {
-          p_room_id: query.room_id,
-          p_start_at: startAt.toISOString(),
-          p_end_at: endAt.toISOString(),
-        },
-      );
-
-      if (error) {
-        return reply.status(400).send({
-          success: false,
-          message: "Failed to calculate booking price",
-          error: error.message,
-        });
+      const hasVoucher = query.voucher_type !== undefined || query.voucher_value !== undefined;
+      const voucher = hasVoucher ? voucherSchema.safeParse({
+        type: query.voucher_type,
+        value: Number(query.voucher_value),
+      }) : undefined;
+      if (voucher && !voucher.success) {
+        return reply.code(400).send({ success: false, message: "INVALID_VOUCHER" });
       }
 
-      const result = Array.isArray(data) ? data[0] : data;
-
-      if (!result) {
-        return reply.status(500).send({
-          success: false,
-          message: "Price calculation returned no result",
-        });
+      try {
+        const price = await getBookingPrice(query.room_id, startAt, endAt, guestCount);
+        return {
+          success: true,
+          data: {
+            room_id: query.room_id,
+            ...(voucher?.success ? applyVoucher(price, voucher.data) : price),
+          },
+        };
+      } catch (error) {
+        const mapped = mapAdminError(error instanceof Error ? error.message : "Failed to calculate booking price");
+        return reply.code(mapped.status).send({ success: false, message: mapped.message });
       }
-
-      return {
-        success: true,
-        data: result,
-      };
     },
   );
 

@@ -161,8 +161,19 @@ export async function adminPaymentRoute(app: FastifyInstance) {
         createUserSupabaseClient(accessToken);
 
       // -------------------------------------------------------
-      // Auto-resolve amount for PAID if not provided
+      // Use the recorded total after any voucher.
       // -------------------------------------------------------
+      const { data: payable, error: payableError } = await userSupabase
+        .from('bookings')
+        .select('total, voucher_type')
+        .eq('id', bookingId)
+        .maybeSingle();
+      if (payableError) return reply.status(500).send({ success: false, message: 'Could not read the booking total' });
+      if (!payable) return reply.status(404).send({ success: false, message: 'Booking not found' });
+      if (payable.voucher_type && Number(payable.total) === 0) {
+        return reply.status(400).send({ success: false, message: 'Voucher covers the full booking total' });
+      }
+
       if (
         body.payment_status === 'PAID' &&
         (body.amount === undefined ||
@@ -170,14 +181,8 @@ export async function adminPaymentRoute(app: FastifyInstance) {
           Number.isNaN(Number(body.amount)) ||
           Number(body.amount) <= 0)
       ) {
-        const { data: bookingData } = await userSupabase
-          .from('bookings')
-          .select('total')
-          .eq('id', bookingId)
-          .single();
-
-        if (bookingData?.total) {
-          body.amount = Number(bookingData.total);
+        if (payable.total) {
+          body.amount = Number(payable.total);
         }
       }
 
@@ -199,6 +204,9 @@ export async function adminPaymentRoute(app: FastifyInstance) {
             message:
               'amount is required and must be greater than 0',
           });
+        }
+        if (payable.voucher_type && Number(body.amount) > Number(payable.total)) {
+          return reply.status(400).send({ success: false, message: 'Payment exceeds the total after applying the voucher' });
         }
       }
 
