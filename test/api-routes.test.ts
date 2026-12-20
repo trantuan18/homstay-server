@@ -3,6 +3,28 @@ import assert from "node:assert/strict";
 import { buildApp } from "../src/app.js";
 
 describe("API Routes Integration Tests", () => {
+  it("allows cross-origin updates from the admin console", async () => {
+    const app = await buildApp();
+    try {
+      const origin = "https://homestay-admin.vercel.app";
+      const response = await app.inject({
+        method: "OPTIONS",
+        url: "/api/admin/bookings/00000000-0000-0000-0000-000000000001/cleaning-status",
+        headers: {
+          origin,
+          "access-control-request-method": "PATCH",
+          "access-control-request-headers": "authorization,content-type",
+        },
+      });
+
+      assert.equal(response.statusCode, 204);
+      assert.equal(response.headers["access-control-allow-origin"], origin);
+      assert.match(String(response.headers["access-control-allow-methods"]), /\bPATCH\b/);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("GET /health returns 200 with service information", async () => {
     const app = await buildApp();
     const response = await app.inject({

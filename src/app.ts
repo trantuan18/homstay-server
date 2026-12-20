@@ -41,6 +41,7 @@ export async function buildApp() {
 
   await app.register(cors, {
     origin: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
   });
 
   app.addContentTypeParser(
