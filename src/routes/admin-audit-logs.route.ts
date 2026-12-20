@@ -54,12 +54,7 @@ export async function adminAuditLogsRoute(app: FastifyInstance) {
           entity_id,
           old_value,
           new_value,
-          created_at,
-          profiles:user_id (
-            id,
-            full_name,
-            avatar_url
-          )
+          created_at
         `,
           { count: 'exact' },
         )
@@ -79,34 +74,25 @@ export async function adminAuditLogsRoute(app: FastifyInstance) {
       const { data, error, count } = await dbQuery;
 
       if (error) {
-        const fallbackQuery = await supabaseAdmin
-          .from('audit_logs')
-          .select('*', { count: 'exact' })
-          .order('created_at', { ascending: false })
-          .range(offset, offset + limit - 1);
-
-        if (fallbackQuery.error) {
-          return reply.code(400).send({
-            success: false,
-            message: 'Failed to fetch audit logs',
-            error: fallbackQuery.error.message,
-          });
-        }
-
-        return reply.send({
-          success: true,
-          data: fallbackQuery.data ?? [],
-          pagination: {
-            total: fallbackQuery.count ?? 0,
-            limit,
-            offset,
-          },
+        return reply.code(400).send({
+          success: false,
+          message: 'Failed to fetch audit logs',
+          error: error.message,
         });
       }
 
+      const logs = data ?? [];
+      const ids = [...new Set(logs.map((log) => log.user_id).filter(Boolean))];
+      const actors = ids.length ? await supabaseAdmin
+        .from('profiles')
+        .select('id, full_name, avatar_url')
+        .in('id', ids) : null;
+      if (actors?.error) request.log.warn({ err: actors.error }, 'Could not resolve audit log actors');
+      const profiles = new Map((actors?.data ?? []).map((actor) => [actor.id, actor]));
+
       return reply.send({
         success: true,
-        data: data ?? [],
+        data: logs.map((log) => ({ ...log, profiles: profiles.get(log.user_id) ?? null })),
         pagination: {
           total: count ?? 0,
           limit,

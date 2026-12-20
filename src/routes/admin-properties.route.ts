@@ -156,9 +156,10 @@ export async function adminPropertiesRoute(app: FastifyInstance) {
           });
         }
 
-        const enriched = (data ?? []).map((p) => {
-          const plan = pricingPlanService.getPropertyPlan(p.id);
-          const planId = pricingPlanService.getPropertyPlanId(p.id);
+        const rows = data ?? [];
+        const plans = await pricingPlanService.getPropertyPlans(rows.map((property) => property.id));
+        const enriched = rows.map((p) => {
+          const { plan, planId } = plans.get(p.id)!;
           return {
             ...p,
             pricing_plan_id: planId,
@@ -247,8 +248,7 @@ export async function adminPropertiesRoute(app: FastifyInstance) {
           });
         }
 
-        const plan = pricingPlanService.getPropertyPlan(data.id);
-        const planId = pricingPlanService.getPropertyPlanId(data.id);
+        const { plan, planId } = (await pricingPlanService.getPropertyPlans([data.id])).get(data.id)!;
 
         return {
           success: true,
@@ -350,12 +350,11 @@ export async function adminPropertiesRoute(app: FastifyInstance) {
         }
 
         if (body.pricing_plan_id !== undefined) {
-          pricingPlanService.setPropertyPlan(data.id, body.pricing_plan_id || null);
+          await pricingPlanService.setPropertyPlan(data.id, body.pricing_plan_id || null);
           await pricingPlanService.syncPropertyPlanToDatabase(data.id, body.pricing_plan_id || null);
         }
 
-        const plan = pricingPlanService.getPropertyPlan(data.id);
-        const planId = pricingPlanService.getPropertyPlanId(data.id);
+        const { plan, planId } = (await pricingPlanService.getPropertyPlans([data.id])).get(data.id)!;
 
         return reply.status(201).send({
           success: true,
@@ -498,12 +497,11 @@ export async function adminPropertiesRoute(app: FastifyInstance) {
         }
 
         if (body.pricing_plan_id !== undefined) {
-          pricingPlanService.setPropertyPlan(id, body.pricing_plan_id || null);
+          await pricingPlanService.setPropertyPlan(id, body.pricing_plan_id || null);
           await pricingPlanService.syncPropertyPlanToDatabase(id, body.pricing_plan_id || null);
         }
 
-        const plan = pricingPlanService.getPropertyPlan(id);
-        const planId = pricingPlanService.getPropertyPlanId(id);
+        const { plan, planId } = (await pricingPlanService.getPropertyPlans([id])).get(id)!;
 
         return {
           success: true,

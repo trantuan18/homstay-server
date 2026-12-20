@@ -6,7 +6,7 @@ async function runCheck() {
   console.log("Running self-check tests...");
 
   // 1. Check Pricing Plan with flexible_rate_percent
-  const testPlan = pricingPlanService.create({
+  const testPlan = await pricingPlanService.create({
     name: "Self Check Test Plan",
     hourly_first_hours: 2,
     hourly_first_price: 200000,
@@ -35,7 +35,7 @@ async function runCheck() {
   assert.strictEqual(calc1.total, 220000, "Total should be 220000");
 
   // Update with negative percent (-15%)
-  const updatedPlan = pricingPlanService.update(testPlan.id, {
+  const updatedPlan = await pricingPlanService.update(testPlan.id, {
     flexible_rate_percent: -15,
   });
   assert(updatedPlan !== null, "Plan update should succeed");
@@ -51,7 +51,7 @@ async function runCheck() {
   assert.strictEqual(calc2.subtotal, 170000, "Adjusted subtotal should be 170000");
 
   // Clean up
-  const removed = pricingPlanService.remove(testPlan.id);
+  const removed = await pricingPlanService.remove(testPlan.id);
   assert.strictEqual(removed, true, "Plan removal should succeed");
   console.log("✓ Pricing plan flexible rate tests passed");
 

@@ -286,7 +286,7 @@ export async function adminRoomsRoute(app: FastifyInstance) {
           });
         }
 
-        const plan = pricingPlanService.getPropertyPlan(propertyId);
+        const plan = await pricingPlanService.getPropertyPlan(propertyId);
         const hourlyRate =
           body.base_hourly_price && body.base_hourly_price > 0
             ? Number(body.base_hourly_price)

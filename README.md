@@ -48,3 +48,9 @@ Expected:
 Never commit `.env` or expose `SUPABASE_SERVICE_ROLE_KEY` to the frontend.
 
 # homstay-server
+### Persistent pricing plans
+
+1. Apply `migrations/20261220_pricing_plan_store.sql` to the Supabase project used by the backend.
+2. Set `PRICING_STORE_BACKEND=supabase` in the backend environment and restart the service.
+
+The migration restores the latest valid legacy pricing snapshot if one exists. The service uses its local pricing file until the Supabase backend is enabled.

@@ -1,7 +1,34 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { createUserSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
 import { authenticate } from "../middleware/auth.js";
 import { pricingPlanService } from "../services/pricing-plan.service.js";
+
+const amount = z.coerce.number().int().nonnegative();
+const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/);
+const pricingFields = z.object({
+  name: z.string().trim().min(1),
+  description: z.string().trim().nullable().transform((value) => value ?? ""),
+  is_default: z.boolean(),
+  hourly_first_hours: z.coerce.number().int().positive(),
+  hourly_first_price: amount,
+  hourly_next_price: amount,
+  combo_4h_price: amount,
+  combo_6h_price: amount,
+  combo_8h_price: amount,
+  overnight_check_in: clock,
+  overnight_check_out: clock,
+  overnight_weekday_price: amount,
+  overnight_weekend_price: amount,
+  daily_check_in: clock,
+  daily_check_out: clock,
+  daily_weekday_price: amount,
+  daily_weekend_price: amount,
+  standard_guest_count: z.coerce.number().int().positive(),
+  extra_guest_fee: amount,
+  holiday_surcharge: amount,
+  flexible_rate_percent: z.coerce.number().min(-100),
+}).partial();
 
 export async function adminPricingPlansRoute(app: FastifyInstance) {
   async function requireAdmin(request: any) {
@@ -42,8 +69,8 @@ export async function adminPricingPlansRoute(app: FastifyInstance) {
       try {
         await requireAdmin(request);
 
-        const plans = pricingPlanService.list();
-        return reply.send({
+        const plans = await pricingPlanService.list();
+        return reply.header("Cache-Control", "no-store").send({
           success: true,
           data: plans,
         });
@@ -68,12 +95,12 @@ export async function adminPricingPlansRoute(app: FastifyInstance) {
         await requireAdmin(request);
 
         const { id } = request.params as { id: string };
-        const plan = pricingPlanService.getById(id);
+        const plan = await pricingPlanService.getById(id);
         if (!plan) {
           return reply.status(404).send({ success: false, message: "Pricing plan not found" });
         }
 
-        return reply.send({
+        return reply.header("Cache-Control", "no-store").send({
           success: true,
           data: plan,
         });
@@ -97,12 +124,12 @@ export async function adminPricingPlansRoute(app: FastifyInstance) {
       try {
         await requireAdmin(request);
 
-        const body = request.body as any;
-        if (!body.name?.trim()) {
-          return reply.status(400).send({ success: false, message: "Tên bảng giá là bắt buộc" });
+        const body = pricingFields.safeParse(request.body);
+        if (!body.success || !body.data.name) {
+          return reply.status(400).send({ success: false, message: "Tên hoặc thông tin bảng giá không hợp lệ" });
         }
 
-        const newPlan = pricingPlanService.create(body);
+        const newPlan = await pricingPlanService.create(body.data);
 
         // Async sync in background to prevent timeout
         void pricingPlanService.syncAllPropertiesToDatabase().catch((e) => {
@@ -134,9 +161,12 @@ export async function adminPricingPlansRoute(app: FastifyInstance) {
         await requireAdmin(request);
 
         const { id } = request.params as { id: string };
-        const body = request.body as any;
+        const body = pricingFields.safeParse(request.body);
+        if (!body.success || !Object.keys(body.data).length) {
+          return reply.status(400).send({ success: false, message: "Thông tin bảng giá không hợp lệ" });
+        }
 
-        const updated = pricingPlanService.update(id, body);
+        const updated = await pricingPlanService.update(id, body.data);
         if (!updated) {
           return reply.status(404).send({ success: false, message: "Pricing plan not found" });
         }
@@ -171,7 +201,7 @@ export async function adminPricingPlansRoute(app: FastifyInstance) {
         await requireAdmin(request);
 
         const { id } = request.params as { id: string };
-        const ok = pricingPlanService.remove(id);
+        const ok = await pricingPlanService.remove(id);
         if (!ok) {
           return reply.status(404).send({ success: false, message: "Pricing plan not found" });
         }

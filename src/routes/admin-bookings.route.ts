@@ -201,23 +201,37 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         });
       }
 
-      const enriched = (data ?? []).map((b: any) => {
-        const cleaning_status = cleaningStatusService.get(b.id) || b.cleaning_status || "UNCLEANED";
+      const rows = data ?? [];
+      const roomIds = [...new Set(rows.map((booking) => booking.room_id).filter(Boolean))];
+      const propertyIds = [...new Set(rows.map((booking) => booking.property_id).filter(Boolean))];
+      const [plans, rooms, properties] = await Promise.all([
+        pricingPlanService.getPropertyPlans(propertyIds),
+        roomIds.length ? userSupabase.from("rooms").select("id, name").in("id", roomIds) : null,
+        propertyIds.length ? userSupabase.from("properties").select("id, name, city").in("id", propertyIds) : null,
+      ]);
+      const roomNames = new Map((rooms?.data ?? []).map((room) => [room.id, room]));
+      const propertyNames = new Map((properties?.data ?? []).map((property) => [property.id, property]));
+      const enriched = rows.map((booking: any) => {
+        const b = {
+          ...booking,
+          rooms: roomNames.get(booking.room_id) ?? null,
+          properties: propertyNames.get(booking.property_id) ?? null,
+          cleaning_status: cleaningStatusService.get(booking.id) || booking.cleaning_status || "UNCLEANED",
+        };
         if (!b.property_id || !b.start_at || !b.end_at) {
-          return { ...b, cleaning_status };
+          return b;
         }
-        const plan = pricingPlanService.getPropertyPlan(b.property_id);
-        if (!plan) return { ...b, cleaning_status };
+        const plan = plans.get(b.property_id)?.plan;
+        if (!plan) return b;
         const calculated = pricingPlanService.calculatePrice(plan, {
           startAt: new Date(b.start_at),
           endAt: new Date(b.end_at),
           guestCount: b.guest_count || 1,
         });
-        return {
-          ...b,
-          cleaning_status,
-          price_breakdown: calculated,
-        };
+        // Existing bookings keep their recorded charges when the price plan changes.
+        return calculated.total === Number(b.total) && calculated.subtotal === Number(b.subtotal)
+          ? { ...b, price_breakdown: calculated }
+          : b;
       });
 
       return {
@@ -286,17 +300,16 @@ export async function adminBookingsRoute(app: FastifyInstance) {
       };
       const propertyId = (data as any)?.property_id;
       if (propertyId && (data as any)?.start_at && (data as any)?.end_at) {
-        const plan = pricingPlanService.getPropertyPlan(propertyId);
+        const plan = await pricingPlanService.getPropertyPlan(propertyId);
         if (plan) {
           const calculated = pricingPlanService.calculatePrice(plan, {
             startAt: new Date((data as any).start_at),
             endAt: new Date((data as any).end_at),
             guestCount: (data as any).guest_count || 1,
           });
-          enriched = {
-            ...enriched,
-            price_breakdown: calculated,
-          };
+          if (calculated.total === Number(data.total) && calculated.subtotal === Number(data.subtotal)) {
+            enriched = { ...enriched, price_breakdown: calculated };
+          }
         }
       }
 
@@ -418,7 +431,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
       let finalBooking = Array.isArray(data) ? data[0] : data;
 
       if (finalBooking?.id && roomData?.property_id) {
-        const plan = pricingPlanService.getPropertyPlan(roomData.property_id);
+        const plan = await pricingPlanService.getPropertyPlan(roomData.property_id);
         if (plan) {
           const calculated = pricingPlanService.calculatePrice(plan, {
             startAt,
@@ -708,7 +721,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         .maybeSingle();
 
       if (roomData?.property_id) {
-        const plan = pricingPlanService.getPropertyPlan(roomData.property_id);
+        const plan = await pricingPlanService.getPropertyPlan(roomData.property_id);
         if (plan) {
           const guestCount = Number((query as any).guest_count || 1);
           const calculated = pricingPlanService.calculatePrice(plan, {

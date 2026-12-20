@@ -174,7 +174,7 @@ export async function bookingsRoute(app: FastifyInstance) {
       }
 
       if (booking?.id && roomData?.property_id) {
-        const plan = pricingPlanService.getPropertyPlan(roomData.property_id);
+        const plan = await pricingPlanService.getPropertyPlan(roomData.property_id);
         if (plan) {
           const calculated = pricingPlanService.calculatePrice(plan, {
             startAt,

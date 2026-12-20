@@ -1,5 +1,4 @@
 import { createClient } from '@supabase/supabase-js';
-import WebSocket from 'ws';
 import { env } from '../config/env.js';
 
 export const supabase = createClient(
@@ -9,9 +8,6 @@ export const supabase = createClient(
     auth: {
       autoRefreshToken: false,
       persistSession: false,
-    },
-    realtime: {
-      transport: WebSocket,
     },
   },
 );
@@ -24,9 +20,6 @@ export const supabaseAdmin = createClient(
       autoRefreshToken: false,
       persistSession: false,
     },
-    realtime: {
-      transport: WebSocket,
-    },
   },
 );
 
@@ -38,9 +31,6 @@ export function createUserSupabaseClient(accessToken: string) {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
-      },
-      realtime: {
-        transport: WebSocket,
       },
       global: {
         headers: {
