@@ -34,8 +34,11 @@ function psql(url, sql, label) {
   });
   if (result.status !== 0) {
     const code = result.stderr?.match(/(?:ERROR|FATAL):\s+([A-Z0-9]{5}):/)?.[1];
-    const knownError = result.stderr?.match(/certificate verify failed|root certificate file|password authentication failed|tenant or user not found|connection refused|connection timed out|could not translate host name|invalid command/i)?.[0];
-    const detail = code ? `SQLSTATE ${code}` : (knownError || result.error?.code);
+    const sourceError = label === "Read-only production export"
+      ? result.stderr?.trim().split(/\r?\n/).slice(0, 2).join(" ")
+        .replaceAll(decodeURIComponent(url.password), "[redacted]").slice(0, 450)
+      : undefined;
+    const detail = code ? `SQLSTATE ${code}` : (sourceError || result.error?.code || `exit ${result.status}`);
     throw new Error(`${label} failed${detail ? ` (${detail})` : ""}`);
   }
   return result.stdout.trim();
