@@ -18,7 +18,7 @@ function connection(value, expectedRef, label) {
 
 function psql(url, sql, label) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG|^PROD_DATABASE_URL$|^DEV_DATABASE_URL$/i.test(key)));
-  const result = spawnSync("psql", ["-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1"], {
+  const result = spawnSync("psql", ["-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"], {
     input: sql, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 180_000,
     env: {
       ...env,
@@ -83,8 +83,7 @@ function main() {
       column === "checkout_surcharge" ? ":checkout_surcharge as checkout_surcharge" : column);
     return `'${table}', (select coalesce(jsonb_agg(to_jsonb(rows)), '[]'::jsonb) from (select ${projection.join(", ")} from public.${table}) rows)`;
   });
-  const data = psql(source, `\set VERBOSITY verbose
-    begin isolation level repeatable read read only;
+  const data = psql(source, `begin isolation level repeatable read read only;
     set local statement_timeout = '120s';
     select case when exists (select 1 from pg_attribute where attrelid = 'public.bookings'::regclass
         and attname = 'checkout_surcharge' and not attisdropped
@@ -115,8 +114,7 @@ function main() {
         pg_catalog.convert_from(pg_catalog.decode('${Buffer.from(JSON.stringify(rows[table])).toString("base64")}', 'base64'), 'UTF8')::jsonb) r
       on conflict (id) do update set ${updateValues.join(", ")};`;
   });
-  psql(target, `\set VERBOSITY verbose
-    begin;
+  psql(target, `begin;
     set local statement_timeout = '120s';
     select pg_advisory_xact_lock(42672104);
     do $$ begin
