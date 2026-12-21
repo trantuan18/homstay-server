@@ -1,0 +1,37 @@
+name: Refresh development database
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+      timezone: 'Asia/Ho_Chi_Minh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-database-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: vars.DEV_DATABASE_SYNC_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: database-refresh
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Copy development fixtures
+        run: node scripts/sync-dev-database.mjs
+        env:
+          PROD_DATABASE_URL: ${{ secrets.PROD_SYNC_DATABASE_URL }}
+          DEV_DATABASE_URL: ${{ secrets.DEV_SYNC_DATABASE_URL }}
+          DEV_SUPABASE_REF: ${{ vars.DEV_SUPABASE_REF }}
+          DEV_FIXTURE_USER_ID: ${{ vars.DEV_FIXTURE_USER_ID }}
