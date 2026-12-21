@@ -12,6 +12,20 @@ import { authenticate } from "../middleware/auth.js";
 import { pricingPlanService } from "../services/pricing-plan.service.js";
 import { cleaningStatusService } from "../services/cleaning-status.service.js";
 import { applyVoucher, voucherSchema } from "../services/booking-voucher.js";
+import { z } from "zod";
+
+const bookingEditSchema = z.object({
+  updated_at: z.string().min(1),
+  room_id: z.uuid(),
+  start_at: z.iso.datetime(),
+  end_at: z.iso.datetime(),
+  guest_count: z.number().int().positive().max(2_147_483_647),
+  guest_name: z.string().trim().max(200).nullable(),
+  guest_phone: z.string().trim().max(40).nullable(),
+  guest_email: z.string().trim().max(254).nullable(),
+  notes: z.string().trim().max(5000).nullable(),
+  voucher: voucherSchema.nullable(),
+});
 
 async function getBookingPrice(roomId: string, startAt: Date, endAt: Date, guestCount: number) {
   const { data: room, error: roomError } = await supabaseAdmin
@@ -153,6 +167,8 @@ export async function adminBookingsRoute(app: FastifyInstance) {
           voucher_value,
           voucher_amount,
           voucher_price_breakdown,
+          checkout_surcharge,
+          checkout_prepaid_credit,
           tax,
           total,
           currency,
@@ -255,7 +271,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
           guestCount: b.guest_count || 1,
         });
         // Existing bookings keep their recorded charges when the price plan changes.
-        return calculated.total === Number(b.total) && calculated.subtotal === Number(b.subtotal)
+        return calculated.total === Number(b.total) - Number(b.checkout_surcharge ?? 0) && calculated.subtotal === Number(b.subtotal)
           ? { ...b, price_breakdown: calculated }
           : b;
       });
@@ -335,7 +351,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
             endAt: new Date((data as any).end_at),
             guestCount: (data as any).guest_count || 1,
           });
-          if (calculated.total === Number(data.total) && calculated.subtotal === Number(data.subtotal)) {
+          if (calculated.total === Number(data.total) - Number(data.checkout_surcharge ?? 0) && calculated.subtotal === Number(data.subtotal)) {
             enriched = { ...enriched, price_breakdown: calculated };
           }
         }
@@ -554,6 +570,61 @@ export async function adminBookingsRoute(app: FastifyInstance) {
   app.post("/api/admin/bookings", { preHandler: authenticate }, createBookingHandler);
   app.post("/api/admin/bookings/with-voucher", { preHandler: authenticate }, createBookingHandler);
 
+  app.put<{ Params: { id: string } }>("/api/admin/bookings/:id/details", { preHandler: authenticate }, async (request, reply) => {
+    const userClient = createUserSupabaseClient(getAccessToken(request));
+    const { data: isAdmin } = await userClient.rpc("is_admin");
+    if (isAdmin !== true) return reply.code(403).send({ success: false, message: "ADMIN_REQUIRED" });
+
+    const input = bookingEditSchema.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ success: false, message: "INVALID_BOOKING_DETAILS" });
+    const { updated_at, voucher, ...details } = input.data;
+    const start = new Date(details.start_at);
+    const end = new Date(details.end_at);
+    if (start >= end) return reply.code(400).send({ success: false, message: "INVALID_TIME_RANGE" });
+
+    const { data: booking, error: readError } = await supabaseAdmin.from("bookings")
+      .select("*").eq("id", request.params.id).maybeSingle();
+    if (readError) return reply.code(500).send({ success: false, message: "BOOKING_READ_FAILED" });
+    if (!booking) return reply.code(404).send({ success: false, message: "BOOKING_NOT_FOUND" });
+    if (booking.updated_at !== updated_at) return reply.code(409).send({ success: false, message: "BOOKING_CHANGED" });
+
+    const repricing = booking.room_id !== details.room_id || +new Date(booking.start_at) !== +start ||
+      +new Date(booking.end_at) !== +end || booking.guest_count !== details.guest_count ||
+      (booking.voucher_type ?? null) !== (voucher?.type ?? null) ||
+      Number(booking.voucher_value ?? 0) !== (voucher?.value ?? 0);
+    if (repricing && (!["PENDING", "CONFIRMED"].includes(booking.status) ||
+      !(booking.payment_status === "UNPAID" || (Number(booking.total) === 0 && booking.voucher_type)))) {
+      return reply.code(409).send({ success: false, message: "BOOKING_PRICE_LOCKED" });
+    }
+
+    let price = null;
+    if (repricing) {
+      try {
+        const base = await getBookingPrice(details.room_id, start, end, details.guest_count);
+        price = voucher ? applyVoucher(base, voucher) : base;
+      } catch (error) {
+        const mapped = mapAdminError(error instanceof Error ? error.message : "PRICE_CALCULATION_FAILED");
+        return reply.code(mapped.status).send({ success: false, message: mapped.message });
+      }
+    }
+
+    const { data, error } = await supabaseAdmin.rpc("admin_edit_booking", {
+      p_id: booking.id, p_updated_at: updated_at, p_details: details, p_price: price,
+    });
+    if (error) {
+      if (error.message === "BOOKING_CHANGED" || error.message === "BOOKING_PRICE_LOCKED") {
+        return reply.code(409).send({ success: false, message: error.message });
+      }
+      if (error.code === "P0001") {
+        const mapped = mapAdminError(error.message);
+        return reply.code(mapped.status).send({ success: false, message: mapped.message });
+      }
+      request.log.error({ code: error.code }, "Booking edit failed");
+      return reply.code(500).send({ success: false, message: "BOOKING_UPDATE_FAILED" });
+    }
+    return { success: true, data };
+  });
+
   // =========================================================
   // UPDATE BOOKING STATUS
   // =========================================================
@@ -586,10 +657,15 @@ export async function adminBookingsRoute(app: FastifyInstance) {
       id: string;
     };
 
-    const { status, reason } = request.body as {
+    const { status, reason, checkout_surcharge } = (request.body ?? {}) as {
       status?: string;
       reason?: string;
+      checkout_surcharge?: unknown;
     };
+    const surcharge = z.number().int().positive().max(9_999_999_999).optional().safeParse(checkout_surcharge);
+    if (!surcharge.success || (surcharge.data !== undefined && status !== "CHECKED_OUT")) {
+      return reply.code(400).send({ success: false, message: "INVALID_CHECKOUT_SURCHARGE" });
+    }
 
     if (!status) {
       return reply.code(400).send({
@@ -635,6 +711,13 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         success: false,
         message: "BOOKING_NOT_FOUND",
       });
+    }
+
+    if (status === "CHECKED_OUT" && booking.status === "CHECKED_OUT") {
+      if (surcharge.data !== undefined && Number(booking.checkout_surcharge) !== surcharge.data) {
+        return reply.code(409).send({ success: false, message: "BOOKING_ALREADY_CHECKED_OUT" });
+      }
+      return reply.send({ success: true, data: booking });
     }
 
     const { data: authUser } = await userClient.auth.getUser();
@@ -685,12 +768,32 @@ export async function adminBookingsRoute(app: FastifyInstance) {
       updatePayload.cancelled_reason = normalizedReason;
     }
 
+    if (surcharge.data !== undefined) {
+      const total = Number(booking.total) + surcharge.data;
+      if (Number(booking.checkout_surcharge) > 0 || total > 9_999_999_999.99) {
+        return reply.code(409).send({ success: false, message: "INVALID_CHECKOUT_SURCHARGE" });
+      }
+      updatePayload.checkout_surcharge = surcharge.data;
+      updatePayload.total = total;
+      if (booking.payment_status === "PAID") {
+        const { data: payments, error } = await supabaseAdmin.from("payments")
+          .select("amount").eq("booking_id", id).eq("status", "SUCCESS");
+        if (error) return reply.code(500).send({ success: false, message: "PAYMENT_HISTORY_UNAVAILABLE" });
+        const recorded = payments.reduce((sum, payment) => sum + Number(payment.amount), 0);
+        updatePayload.checkout_prepaid_credit = Math.max(0, Number(booking.total) - recorded);
+        updatePayload.payment_status = Number(booking.total) > 0 ? "PARTIAL" : "UNPAID";
+      }
+    }
+
     const { data: updatedBooking, error: updateError } = await supabaseAdmin
       .from("bookings")
       .update(updatePayload)
       .eq("id", id)
+      .eq("status", booking.status)
+      .eq("payment_status", booking.payment_status)
+      .eq("updated_at", booking.updated_at)
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       return reply.code(500).send({
@@ -698,6 +801,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         message: updateError.message,
       });
     }
+    if (!updatedBooking) return reply.code(409).send({ success: false, message: "BOOKING_CHANGED" });
 
     const notificationData = {
       userId: booking.user_id,

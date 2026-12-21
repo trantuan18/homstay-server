@@ -165,13 +165,35 @@ export async function adminPaymentRoute(app: FastifyInstance) {
       // -------------------------------------------------------
       const { data: payable, error: payableError } = await userSupabase
         .from('bookings')
-        .select('total, voucher_type')
+        .select('total, voucher_type, checkout_surcharge')
         .eq('id', bookingId)
         .maybeSingle();
       if (payableError) return reply.status(500).send({ success: false, message: 'Could not read the booking total' });
       if (!payable) return reply.status(404).send({ success: false, message: 'Booking not found' });
       if (payable.voucher_type && Number(payable.total) === 0) {
         return reply.status(400).send({ success: false, message: 'Voucher covers the full booking total' });
+      }
+
+      if (Number(payable.checkout_surcharge) > 0 && ['PAID', 'PARTIAL'].includes(body.payment_status)) {
+        const { data: isAdmin } = await userSupabase.rpc('is_admin');
+        if (isAdmin !== true) return reply.code(403).send({ success: false, message: 'ADMIN_REQUIRED' });
+        const amount = Number(body.amount);
+        if (body.payment_status === 'PARTIAL' && (!Number.isSafeInteger(amount) || amount <= 0)) {
+          return reply.code(400).send({ success: false, message: 'INVALID_CHECKOUT_PAYMENT_AMOUNT' });
+        }
+        const { data, error } = await supabaseAdmin.rpc('admin_collect_checkout_balance', {
+          p_id: bookingId, p_full: body.payment_status === 'PAID',
+          p_amount: body.payment_status === 'PARTIAL' ? amount : null,
+          p_provider: body.provider ?? 'MANUAL', p_transaction_id: body.transaction_id ?? null,
+        });
+        if (error) {
+          if (error.code === 'P0001' || error.code === '23505') {
+            return reply.code(409).send({ success: false, message: error.message });
+          }
+          request.log.error({ code: error.code }, 'Checkout balance payment failed');
+          return reply.code(500).send({ success: false, message: 'CHECKOUT_PAYMENT_FAILED' });
+        }
+        return { success: true, data };
       }
 
       if (

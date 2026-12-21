@@ -300,6 +300,11 @@ components:
           - NO_SHOW
           - CHECKED_OUT
           example: CONFIRMED
+        checkout_surcharge:
+          type: integer
+          minimum: 1
+          maximum: 9999999999
+          description: Optional surcharge in VND when setting CHECKED_OUT.
     PaymentRequest:
       type: object
       required:
@@ -1882,6 +1887,49 @@ paths:
                   status: PENDING
                   payment_status: UNPAID
                   total: 450000
+  /api/admin/bookings/{id}/details:
+    put:
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      summary: Edit booking details
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [updated_at, room_id, start_at, end_at, guest_count, guest_name, guest_phone, guest_email, notes, voucher]
+              properties:
+                updated_at: { type: string, format: date-time }
+                room_id: { type: string, format: uuid }
+                start_at: { type: string, format: date-time }
+                end_at: { type: string, format: date-time }
+                guest_count: { type: integer, minimum: 1 }
+                guest_name: { type: string, nullable: true }
+                guest_phone: { type: string, nullable: true }
+                guest_email: { type: string, nullable: true }
+                notes: { type: string, nullable: true }
+                voucher:
+                  type: object
+                  nullable: true
+                  required: [type, value]
+                  properties:
+                    type: { type: string, enum: [PERCENT, FIXED] }
+                    value: { type: number, minimum: 0.01 }
+      responses:
+        '200':
+          description: Booking updated
+        '409':
+          description: Booking changed, its price is locked, or the room is unavailable
   /api/admin/bookings/{id}/status:
     patch:
       tags:
