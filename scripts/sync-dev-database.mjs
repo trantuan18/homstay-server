@@ -13,20 +13,30 @@ function connection(value, expectedRef, label) {
     url.pathname !== "/postgres" || url.search || !(direct || pooler) || (pooler && url.port !== "5432")) {
     throw new Error(`${label} must be the direct or session-pooler connection for its configured Supabase project`);
   }
-  url.searchParams.set("sslmode", "verify-full");
-  url.searchParams.set("sslrootcert", fileURLToPath(new URL("./supabase-ca.crt", import.meta.url)));
-  return url.toString();
+  return url;
 }
 
-function psql(connectionUrl, sql, label) {
+function psql(url, sql, label) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG|^PROD_DATABASE_URL$|^DEV_DATABASE_URL$/i.test(key)));
   const result = spawnSync("psql", ["-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1"], {
     input: sql, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 180_000,
-    env: { ...env, PGDATABASE: connectionUrl, PGCONNECT_TIMEOUT: "15" },
+    env: {
+      ...env,
+      PGHOST: url.hostname,
+      PGPORT: url.port || "5432",
+      PGDATABASE: url.pathname.slice(1),
+      PGUSER: decodeURIComponent(url.username),
+      PGPASSWORD: decodeURIComponent(url.password),
+      PGSSLMODE: "verify-full",
+      PGSSLROOTCERT: fileURLToPath(new URL("./supabase-ca.crt", import.meta.url)),
+      PGCONNECT_TIMEOUT: "15",
+    },
   });
   if (result.status !== 0) {
     const code = result.stderr?.match(/(?:ERROR|FATAL):\s+([A-Z0-9]{5}):/)?.[1];
-    throw new Error(`${label} failed${code ? ` (SQLSTATE ${code})` : ""}`);
+    const knownError = result.stderr?.match(/certificate verify failed|root certificate file|password authentication failed|tenant or user not found|connection refused|connection timed out|could not translate host name|invalid command/i)?.[0];
+    const detail = code ? `SQLSTATE ${code}` : (knownError || result.error?.code);
+    throw new Error(`${label} failed${detail ? ` (${detail})` : ""}`);
   }
   return result.stdout.trim();
 }
