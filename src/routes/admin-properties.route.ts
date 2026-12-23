@@ -349,20 +349,9 @@ export async function adminPropertiesRoute(app: FastifyInstance) {
           });
         }
 
-        if (body.pricing_plan_id !== undefined) {
-          await pricingPlanService.setPropertyPlan(data.id, body.pricing_plan_id || null);
-          await pricingPlanService.syncPropertyPlanToDatabase(data.id, body.pricing_plan_id || null);
-        }
-
-        const { plan, planId } = (await pricingPlanService.getPropertyPlans([data.id])).get(data.id)!;
-
         return reply.status(201).send({
           success: true,
-          data: {
-            ...data,
-            pricing_plan_id: planId,
-            pricing_plan: plan,
-          },
+          data,
         });
       } catch (error: any) {
         if (error?.message === "ADMIN_REQUIRED") {

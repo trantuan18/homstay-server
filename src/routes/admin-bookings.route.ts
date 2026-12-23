@@ -27,14 +27,22 @@ const bookingEditSchema = z.object({
   voucher: voucherSchema.nullable(),
 });
 
-async function getBookingPrice(roomId: string, startAt: Date, endAt: Date, guestCount: number) {
+const pricingPlanIdSchema = z.string().trim().min(1).max(128);
+
+async function getBookingPrice(roomId: string, startAt: Date, endAt: Date, guestCount: number, pricingPlanId?: string) {
   const { data: room, error: roomError } = await supabaseAdmin
     .from("rooms").select("property_id").eq("id", roomId).maybeSingle();
   if (roomError) throw new Error(roomError.message);
   if (!room) throw new Error("ROOM_NOT_AVAILABLE");
 
-  const plan = await pricingPlanService.getPropertyPlan(room.property_id);
-  if (plan) return pricingPlanService.calculatePrice(plan, { startAt, endAt, guestCount });
+  const plan = pricingPlanId
+    ? await pricingPlanService.getById(pricingPlanId)
+    : await pricingPlanService.getPropertyPlan(room.property_id);
+  if (pricingPlanId && !plan) throw new Error("Không tìm thấy bảng giá đã chọn.");
+  if (plan) return {
+    ...pricingPlanService.calculatePrice(plan, { startAt, endAt, guestCount }),
+    ...(pricingPlanId ? { pricing_plan_id: plan.id } : {}),
+  };
 
   const { data, error } = await supabaseAdmin.rpc("calculate_booking_price", {
     p_room_id: roomId,
@@ -167,6 +175,8 @@ export async function adminBookingsRoute(app: FastifyInstance) {
           voucher_value,
           voucher_amount,
           voucher_price_breakdown,
+          pricing_plan_id,
+          booking_price_breakdown,
           checkout_surcharge,
           checkout_prepaid_credit,
           tax,
@@ -259,7 +269,8 @@ export async function adminBookingsRoute(app: FastifyInstance) {
           properties: propertyNames.get(booking.property_id) ?? null,
           cleaning_status: cleaningStatusService.get(booking.id) || booking.cleaning_status || "UNCLEANED",
         };
-        if (b.voucher_price_breakdown) return { ...b, price_breakdown: b.voucher_price_breakdown };
+        const savedPrice = b.booking_price_breakdown ?? b.voucher_price_breakdown;
+        if (savedPrice) return { ...b, price_breakdown: savedPrice };
         if (!b.property_id || !b.start_at || !b.end_at) {
           return b;
         }
@@ -341,8 +352,8 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         cleaning_status,
       };
       const propertyId = (data as any)?.property_id;
-      if (data.voucher_price_breakdown) {
-        enriched.price_breakdown = data.voucher_price_breakdown;
+      if (data.booking_price_breakdown || data.voucher_price_breakdown) {
+        enriched.price_breakdown = data.booking_price_breakdown ?? data.voucher_price_breakdown;
       } else if (propertyId && (data as any)?.start_at && (data as any)?.end_at) {
         const plan = await pricingPlanService.getPropertyPlan(propertyId);
         if (plan) {
@@ -380,6 +391,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         guest_email?: string;
         notes?: string;
         voucher?: unknown;
+        pricing_plan_id?: unknown;
       };
 
 
@@ -426,8 +438,11 @@ export async function adminBookingsRoute(app: FastifyInstance) {
       const accessToken = getAccessToken(request);
       const userSupabase = createUserSupabaseClient(accessToken);
 
-      if (body.voucher !== undefined || request.routeOptions.url === "/api/admin/bookings/with-voucher") {
-        const voucher = voucherSchema.safeParse(body.voucher);
+      const selectedPlan = pricingPlanIdSchema.optional().safeParse(body.pricing_plan_id);
+      if (!selectedPlan.success) return reply.code(400).send({ success: false, message: "Bảng giá đã chọn không hợp lệ." });
+      const requiresVoucher = body.voucher !== undefined || request.routeOptions.url === "/api/admin/bookings/with-voucher";
+      if (requiresVoucher || selectedPlan.data) {
+        const voucher = (requiresVoucher ? voucherSchema : voucherSchema.optional()).safeParse(body.voucher);
         if (!voucher.success) return reply.code(400).send({ success: false, message: "INVALID_VOUCHER" });
 
         const { data: isAdmin, error: adminError } = await userSupabase.rpc("is_admin");
@@ -437,7 +452,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
 
         let price;
         try {
-          price = await getBookingPrice(body.room_id, startAt, endAt, guestCount);
+          price = await getBookingPrice(body.room_id, startAt, endAt, guestCount, selectedPlan.data);
         } catch (error) {
           const mapped = mapAdminError(error instanceof Error ? error.message : "Failed to calculate booking price");
           return reply.code(mapped.status).send({ success: false, message: mapped.message });
@@ -454,22 +469,22 @@ export async function adminBookingsRoute(app: FastifyInstance) {
           p_guest_phone: body.guest_phone ?? null,
           p_guest_email: body.guest_email ?? null,
           p_notes: body.notes ?? null,
-          p_voucher_type: voucher.data.type,
-          p_voucher_value: voucher.data.value,
+          p_voucher_type: voucher.data?.type ?? null,
+          p_voucher_value: voucher.data?.value ?? null,
           p_price: price,
         });
 
         if (error) {
           if (!error.code || !error.code.startsWith("P0")) {
-            request.log.error({ err: error }, "Could not create booking with voucher");
-            return reply.code(500).send({ success: false, message: "Could not save booking with voucher" });
+            request.log.error({ err: error }, "Could not create priced booking");
+            return reply.code(500).send({ success: false, message: "Could not save booking with the selected pricing" });
           }
           const mapped = mapAdminError(error.message);
           return reply.code(mapped.status).send({ success: false, message: mapped.message });
         }
         const booking = Array.isArray(data) ? data[0] : data;
         if (!booking?.id) return reply.code(500).send({ success: false, message: "Booking result was unavailable" });
-        return reply.code(201).send({ success: true, data: { ...booking, price_breakdown: booking.voucher_price_breakdown } });
+        return reply.code(201).send({ success: true, data: { ...booking, price_breakdown: booking.booking_price_breakdown ?? booking.voucher_price_breakdown } });
       }
 
       let bookingUserId: string | undefined = body.user_id;
@@ -598,7 +613,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
     let price = null;
     if (repricing) {
       try {
-        const base = await getBookingPrice(details.room_id, start, end, details.guest_count);
+        const base = await getBookingPrice(details.room_id, start, end, details.guest_count, booking.pricing_plan_id ?? undefined);
         price = voucher ? applyVoucher(base, voucher) : base;
       } catch (error) {
         const mapped = mapAdminError(error instanceof Error ? error.message : "PRICE_CALCULATION_FAILED");
@@ -856,6 +871,7 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         guest_count?: string | number;
         voucher_type?: string;
         voucher_value?: string;
+        pricing_plan_id?: string;
       };
 
       if (!query.room_id) {
@@ -902,8 +918,10 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         return reply.code(400).send({ success: false, message: "INVALID_VOUCHER" });
       }
 
+      const selectedPlan = pricingPlanIdSchema.optional().safeParse(query.pricing_plan_id);
+      if (!selectedPlan.success) return reply.code(400).send({ success: false, message: "Bảng giá đã chọn không hợp lệ." });
       try {
-        const price = await getBookingPrice(query.room_id, startAt, endAt, guestCount);
+        const price = await getBookingPrice(query.room_id, startAt, endAt, guestCount, selectedPlan.data);
         return {
           success: true,
           data: {

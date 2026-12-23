@@ -1,7 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { authenticate } from "../middleware/auth.js";
 import { supabaseAdmin, createUserSupabaseClient } from "../lib/supabase.js";
-import { pricingPlanService } from "../services/pricing-plan.service.js";
 
 export async function adminRoomsRoute(app: FastifyInstance) {
   // =========================================================
@@ -286,21 +285,14 @@ export async function adminRoomsRoute(app: FastifyInstance) {
           });
         }
 
-        const plan = await pricingPlanService.getPropertyPlan(propertyId);
         const hourlyRate =
           body.base_hourly_price && body.base_hourly_price > 0
             ? Number(body.base_hourly_price)
-            : plan
-              ? Math.round(
-                  plan.hourly_first_price / Math.max(1, plan.hourly_first_hours),
-                )
-              : 0;
+            : 0;
         const dailyRate =
           body.base_daily_price && body.base_daily_price > 0
             ? Number(body.base_daily_price)
-            : plan
-              ? plan.daily_weekday_price
-              : 0;
+            : 0;
 
         const { data, error } = await supabaseAdmin
           .from("rooms")
@@ -323,10 +315,6 @@ export async function adminRoomsRoute(app: FastifyInstance) {
             message: "Failed to create room",
             error: error.message,
           });
-        }
-
-        if (plan) {
-          await pricingPlanService.syncPropertyPlanToDatabase(propertyId);
         }
 
         return reply.status(201).send({
