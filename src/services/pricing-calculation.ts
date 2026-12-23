@@ -42,6 +42,20 @@ export function calculateRoomPrice(
   const start = localTime(startAt);
   const end = localTime(endAt);
   const nights = Math.max(0, (end.day - start.day) / dayMs);
+  const combosEnabled = plan.hourly_combos_enabled !== false;
+  const actualMinutes = (+endAt - +startAt) / 60_000;
+  const endMinute = nights * 24 * hour + end.minutes;
+  const hourlyCombo = combosEnabled ? plan.hourly_combos
+    ?.filter((combo) => {
+      const from = clockMinutes(combo.start_time, 0);
+      const until = clockMinutes(combo.end_time, 0);
+      if (actualMinutes < combo.hours * hour) return false;
+      const windowEnd = until > from ? until : until + 24 * hour;
+      return (start.minutes >= from && endMinute <= windowEnd) ||
+        (until < from && endMinute <= until);
+    })
+    .sort((a, b) => b.hours - a.hours)[0] : undefined;
+  const useLegacyCombos = combosEnabled && plan.hourly_combos === undefined;
   const dailyIn = clockMinutes(plan.daily_check_in, 14);
   const dailyOut = clockMinutes(plan.daily_check_out, 11);
   const overnightIn = clockMinutes(plan.overnight_check_in, 22);
@@ -60,10 +74,10 @@ export function calculateRoomPrice(
   let stayType: "HOURLY" | "OVERNIGHT" | "DAILY" | "MULTI_DAY" = "HOURLY";
   const parts: string[] = [];
 
-  const addExtraHours = (minutes: number, label: string) => {
+  const addExtraHours = (minutes: number, label: string, rate = nextRate) => {
     if (minutes <= 0) return;
     const hours = Math.ceil(minutes / hour);
-    baseSubtotal += hours * nextRate;
+    baseSubtotal += hours * rate;
     parts.push(`${hours}h ${label}`);
   };
   const addDaytimeCombo = () => {
@@ -72,7 +86,11 @@ export function calculateRoomPrice(
     addExtraHours(end.minutes - 19 * hour, "lẻ");
   };
 
-  if (nightsCount) {
+  if (hourlyCombo) {
+    baseSubtotal = hourlyCombo.price;
+    parts.push(`combo ${hourlyCombo.hours}h`);
+    addExtraHours(actualMinutes - hourlyCombo.hours * hour, "lẻ", hourlyCombo.next_hour_price);
+  } else if (nightsCount) {
     stayType = nightsCount > 1 ? "MULTI_DAY" : useOvernight ? "OVERNIGHT" : "DAILY";
     if (useOvernight) {
       baseSubtotal += weekend(start.day)
@@ -96,6 +114,7 @@ export function calculateRoomPrice(
   } else {
     const hours = durationMinutes / hour;
     if (
+      useLegacyCombos &&
       !nights &&
       start.minutes >= 13 * hour &&
       end.minutes <= 21 * hour &&
@@ -106,6 +125,7 @@ export function calculateRoomPrice(
       parts.push("combo 6h");
       addExtraHours(durationMinutes - 6 * hour, "lẻ");
     } else if (
+      useLegacyCombos &&
       !nights &&
       start.minutes >= 10 * hour &&
       start.minutes <= 14 * hour &&
@@ -113,11 +133,11 @@ export function calculateRoomPrice(
       (end.minutes >= 19 * hour || hours >= 8)
     ) {
       addDaytimeCombo();
-    } else if (!nights && start.minutes === 10 * hour && hours === 5) {
+    } else if (useLegacyCombos && !nights && start.minutes === 10 * hour && hours === 5) {
       baseSubtotal = sixHourRate;
       parts.push("combo 6h");
       addExtraHours(hour, "lẻ");
-    } else if (hours >= 3.5 && hours <= 4.5) {
+    } else if (useLegacyCombos && hours >= 3.5 && hours <= 4.5) {
       baseSubtotal = plan.combo_4h_price ?? 359000;
       parts.push("combo 4h");
     } else {
@@ -134,7 +154,8 @@ export function calculateRoomPrice(
   const standardGuests = plan.standard_guest_count ?? 2;
   const extraGuests = Math.max(0, guestCount - standardGuests);
   const guestRate = plan.extra_guest_fee ?? 100000;
-  const extraGuestFee = extraGuests * guestRate * Math.max(1, nightsCount);
+  const chargedNights = hourlyCombo ? 0 : nightsCount;
+  const extraGuestFee = extraGuests * guestRate * Math.max(1, chargedNights);
   const rateLabel = flexibleRatePercent
     ? ` (${flexibleRatePercent > 0 ? "+" : ""}${flexibleRatePercent}%)`
     : "";
@@ -143,7 +164,7 @@ export function calculateRoomPrice(
     room_price: subtotal,
     base_subtotal: baseSubtotal,
     stay_type: stayType,
-    nights_count: nightsCount,
+    nights_count: chargedNights,
     duration_hours: Math.round(durationMinutes / 6) / 10,
     duration_minutes: durationMinutes,
     flexible_rate_percent: flexibleRatePercent,

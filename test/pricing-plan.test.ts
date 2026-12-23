@@ -37,6 +37,39 @@ describe("Pricing Plan Service - Price Calculations", () => {
     updated_at: new Date().toISOString(),
   };
 
+  it("uses the longest matching custom combo and its own extra-hour price", async () => {
+    const hourly_combos = [
+      { hours: 2, start_time: "09:00", end_time: "18:00", price: 180000, next_hour_price: 40000 },
+      { hours: 3, start_time: "09:00", end_time: "18:00", price: 230000, next_hour_price: 50000 },
+    ];
+    const saved = await pricingPlanService.create({ name: "Custom test", hourly_combos_enabled: true, hourly_combos });
+    const reloaded = await pricingPlanService.getById(saved.id);
+    assert.deepEqual(reloaded?.hourly_combos, hourly_combos);
+    const quote = (start: string, end: string, enabled = true) =>
+      pricingPlanService.calculatePrice({ ...plan, hourly_combos_enabled: enabled, hourly_combos: reloaded?.hourly_combos }, {
+        startAt: new Date(`2026-10-15T${start}:00+07:00`),
+        endAt: new Date(`2026-10-15T${end}:00+07:00`),
+      }).total;
+    assert.equal(quote("09:00", "12:00"), 230000);
+    assert.equal(quote("09:00", "13:15"), 330000);
+    assert.equal(quote("08:00", "12:00"), 397000);
+    assert.equal(quote("09:00", "13:00", false), 397000);
+  });
+
+  it("supports intentional hourly slots across midnight without an overnight charge", () => {
+    const result = pricingPlanService.calculatePrice({
+      ...plan,
+      hourly_combos: [{ hours: 2.5, start_time: "22:00", end_time: "03:00", price: 250000, next_hour_price: 45000 }],
+    }, {
+      startAt: new Date("2026-10-15T22:30:00+07:00"),
+      endAt: new Date("2026-10-16T01:30:00+07:00"),
+      guestCount: 3,
+    });
+    assert.equal(result.stay_type, "HOURLY");
+    assert.equal(result.nights_count, 0);
+    assert.equal(result.total, 395000);
+  });
+
   // Case 1: Giờ lẻ 2h (15h - 17h) = 259,000
   it("Scenario 1: Hourly 2h (15:00 - 17:00) = 259.000₫", () => {
     const res = pricingPlanService.calculatePrice(plan, {

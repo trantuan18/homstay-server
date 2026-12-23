@@ -6,6 +6,16 @@ import { pricingPlanService } from "../services/pricing-plan.service.js";
 
 const amount = z.coerce.number().int().nonnegative();
 const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/);
+const comboClock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const minuteOfDay = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+const hourlyCombo = z.object({
+  hours: z.number().min(0.25).max(23.75).multipleOf(0.25),
+  start_time: comboClock,
+  end_time: comboClock,
+  price: z.number().int().nonnegative().max(9_999_999_999),
+  next_hour_price: z.number().int().nonnegative().max(9_999_999_999),
+}).refine(({ hours, start_time, end_time }) =>
+  (minuteOfDay(end_time) - minuteOfDay(start_time) + 1440) % 1440 >= hours * 60);
 const pricingFields = z.object({
   name: z.string().trim().min(1),
   description: z.string().trim().nullable().transform((value) => value ?? ""),
@@ -16,6 +26,8 @@ const pricingFields = z.object({
   combo_4h_price: amount,
   combo_6h_price: amount,
   combo_8h_price: amount,
+  hourly_combos_enabled: z.boolean(),
+  hourly_combos: z.array(hourlyCombo).max(50),
   overnight_check_in: clock,
   overnight_check_out: clock,
   overnight_weekday_price: amount,

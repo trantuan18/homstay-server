@@ -5,6 +5,14 @@ import { fileURLToPath } from "url";
 import { supabaseAdmin } from "../lib/supabase.js";
 import { calculateRoomPrice } from "./pricing-calculation.js";
 
+export interface HourlyCombo {
+  hours: number;
+  start_time: string;
+  end_time: string;
+  price: number;
+  next_hour_price: number;
+}
+
 export interface PricingPlan {
   id: string;
   name: string;
@@ -18,6 +26,8 @@ export interface PricingPlan {
   combo_4h_price: number; // e.g. 359000
   combo_6h_price: number; // e.g. 416000 (hoặc 399000)
   combo_8h_price: number; // e.g. 479000 (combo 10h-19h)
+  hourly_combos_enabled?: boolean;
+  hourly_combos?: HourlyCombo[];
 
   // Giá qua đêm (22h - 9h)
   overnight_check_in: string; // "22:00"
