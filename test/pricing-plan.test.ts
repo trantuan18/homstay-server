@@ -70,6 +70,23 @@ describe("Pricing Plan Service - Price Calculations", () => {
     assert.equal(result.total, 395000);
   });
 
+  it("removes the fallback rate without disabling configured combos", async () => {
+    const saved = await pricingPlanService.create({
+      name: "Combo only",
+      hourly_combos: [{ hours: 2, start_time: "09:00", end_time: "18:00", price: 230000, next_hour_price: 50000 }],
+    });
+    await pricingPlanService.update(saved.id, { hourly_fallback_enabled: false });
+    const reloaded = await pricingPlanService.getById(saved.id);
+    assert.ok(reloaded);
+    const startAt = new Date("2026-10-15T09:00:00+07:00");
+    const short = { startAt, endAt: new Date("2026-10-15T10:00:00+07:00") };
+    assert.equal(pricingPlanService.quotePrice(reloaded, short), null);
+    assert.equal(pricingPlanService.quotePrice(reloaded, {
+      startAt, endAt: new Date("2026-10-15T12:00:00+07:00"),
+    })?.total, 280000);
+    assert.equal(pricingPlanService.quotePrice({ ...reloaded, hourly_fallback_enabled: true }, short)?.total, 259000);
+  });
+
   // Case 1: Giờ lẻ 2h (15h - 17h) = 259,000
   it("Scenario 1: Hourly 2h (15:00 - 17:00) = 259.000₫", () => {
     const res = pricingPlanService.calculatePrice(plan, {

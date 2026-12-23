@@ -131,6 +131,12 @@ export async function bookingsRoute(app: FastifyInstance) {
         .eq('id', body.room_id)
         .maybeSingle();
 
+      const plan = roomData?.property_id ? await pricingPlanService.getPropertyPlan(roomData.property_id) : null;
+      const calculatedPrice = plan ? pricingPlanService.quotePrice(plan, { startAt, endAt, guestCount }) : null;
+      if (plan && !calculatedPrice) {
+        return reply.code(400).send({ success: false, message: "Không có giá áp dụng cho khung giờ này." });
+      }
+
       if (roomData && guestCount > (roomData.capacity ?? 0)) {
         await supabaseAdmin
           .from('rooms')
@@ -173,48 +179,40 @@ export async function bookingsRoute(app: FastifyInstance) {
         });
       }
 
-      if (booking?.id && roomData?.property_id) {
-        const plan = await pricingPlanService.getPropertyPlan(roomData.property_id);
-        if (plan) {
-          const calculated = pricingPlanService.calculatePrice(plan, {
-            startAt,
-            endAt,
-            guestCount,
-          });
+      if (booking.id && calculatedPrice) {
+        const calculated = calculatedPrice;
+        const feeBreakdownNote = `[Chi tiết phí] Tiền phòng: ${new Intl.NumberFormat("vi-VN").format(calculated.room_price)} ₫` +
+          (calculated.extra_guest_fee > 0
+            ? ` | Phụ thu khách thêm: +${new Intl.NumberFormat("vi-VN").format(calculated.extra_guest_fee)} ₫ (${calculated.extra_guest_count} khách, từ người thứ ${calculated.standard_guest_count + 1})`
+            : "") +
+          ` | Bảng giá: ${calculated.pricing_rule_name}`;
 
-          const feeBreakdownNote = `[Chi tiết phí] Tiền phòng: ${new Intl.NumberFormat("vi-VN").format(calculated.room_price)} ₫` +
-            (calculated.extra_guest_fee > 0
-              ? ` | Phụ thu khách thêm: +${new Intl.NumberFormat("vi-VN").format(calculated.extra_guest_fee)} ₫ (${calculated.extra_guest_count} khách, từ người thứ ${calculated.standard_guest_count + 1})`
-              : "") +
-            ` | Bảng giá: ${calculated.pricing_rule_name}`;
+        const combinedNotes = body.notes
+          ? `${body.notes}\n${feeBreakdownNote}`
+          : feeBreakdownNote;
 
-          const combinedNotes = body.notes
-            ? `${body.notes}\n${feeBreakdownNote}`
-            : feeBreakdownNote;
+        const { data: updatedBooking, error: updatePriceErr } =
+          await supabaseAdmin
+            .from('bookings')
+            .update({
+              subtotal: calculated.subtotal,
+              discount: calculated.discount,
+              tax: calculated.tax,
+              total: calculated.total,
+              currency: calculated.currency,
+              host_note: feeBreakdownNote,
+              notes: combinedNotes,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', booking.id)
+            .select()
+            .single();
 
-          const { data: updatedBooking, error: updatePriceErr } =
-            await supabaseAdmin
-              .from('bookings')
-              .update({
-                subtotal: calculated.subtotal,
-                discount: calculated.discount,
-                tax: calculated.tax,
-                total: calculated.total,
-                currency: calculated.currency,
-                host_note: feeBreakdownNote,
-                notes: combinedNotes,
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', booking.id)
-              .select()
-              .single();
-
-          if (!updatePriceErr && updatedBooking) {
-            booking = {
-              ...updatedBooking,
-              price_breakdown: calculated,
-            };
-          }
+        if (!updatePriceErr && updatedBooking) {
+          booking = {
+            ...updatedBooking,
+            price_breakdown: calculated,
+          };
         }
       }
 
@@ -454,6 +452,16 @@ export async function bookingsRoute(app: FastifyInstance) {
           success: false,
           message: 'end_at must be after start_at',
         });
+      }
+
+      const { data: room, error: roomError } = await supabaseAdmin
+        .from('rooms').select('property_id').eq('id', query.room_id).maybeSingle();
+      if (roomError) return reply.code(500).send({ success: false, message: 'Could not read room pricing' });
+      const plan = room && await pricingPlanService.getPropertyPlan(room.property_id);
+      if (plan && (plan.hourly_fallback_enabled === false || plan.hourly_combos !== undefined || plan.hourly_combos_enabled === false)) {
+        const price = pricingPlanService.quotePrice(plan, { startAt, endAt });
+        if (!price) return reply.code(400).send({ success: false, message: 'Không có giá áp dụng cho khung giờ này.' });
+        return { success: true, data: { ...price, room_id: query.room_id, hourly_price: plan.hourly_next_price, pricing_rule_id: null } };
       }
 
       const { data, error } = await supabase.rpc(

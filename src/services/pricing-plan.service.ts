@@ -3,7 +3,7 @@ import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { supabaseAdmin } from "../lib/supabase.js";
-import { calculateRoomPrice } from "./pricing-calculation.js";
+import { calculateRoomPrice, UnpricedStayError } from "./pricing-calculation.js";
 
 export interface HourlyCombo {
   hours: number;
@@ -21,6 +21,7 @@ export interface PricingPlan {
 
   // Giờ lẻ & combo lẻ
   hourly_first_hours: number; // e.g. 2
+  hourly_fallback_enabled?: boolean;
   hourly_first_price: number; // e.g. 259000
   hourly_next_price: number; // e.g. 69000
   combo_4h_price: number; // e.g. 359000
@@ -239,6 +240,15 @@ export const pricingPlanService = {
   },
 
   calculatePrice: calculateRoomPrice,
+
+  quotePrice(...args: Parameters<typeof calculateRoomPrice>) {
+    try {
+      return calculateRoomPrice(...args);
+    } catch (error) {
+      if (error instanceof UnpricedStayError) return null;
+      throw error;
+    }
+  },
 
   async syncPropertyPlanToDatabase(
     propertyId: string,

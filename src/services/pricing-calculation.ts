@@ -33,6 +33,12 @@ function clockMinutes(value: string, fallback: number) {
 
 const weekend = (day: number) => [0, 5, 6].includes(new Date(day).getUTCDay());
 
+export class UnpricedStayError extends Error {
+  constructor() {
+    super("Không có giá áp dụng cho khung giờ này.");
+  }
+}
+
 export function calculateRoomPrice(
   plan: PricingPlan,
   params: { startAt: Date; endAt: Date; guestCount?: number }
@@ -141,6 +147,7 @@ export function calculateRoomPrice(
       baseSubtotal = plan.combo_4h_price ?? 359000;
       parts.push("combo 4h");
     } else {
+      if (plan.hourly_fallback_enabled === false) throw new UnpricedStayError();
       const firstHours = plan.hourly_first_hours || 2;
       baseSubtotal = plan.hourly_first_price ?? 259000;
       parts.push(hours <= firstHours ? "giờ lẻ" : `${firstHours}h đầu`);

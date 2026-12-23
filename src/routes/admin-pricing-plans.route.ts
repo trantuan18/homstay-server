@@ -21,6 +21,7 @@ const pricingFields = z.object({
   description: z.string().trim().nullable().transform((value) => value ?? ""),
   is_default: z.boolean(),
   hourly_first_hours: z.coerce.number().int().positive(),
+  hourly_fallback_enabled: z.boolean(),
   hourly_first_price: amount,
   hourly_next_price: amount,
   combo_4h_price: amount,

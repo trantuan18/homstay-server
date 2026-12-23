@@ -265,13 +265,13 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         }
         const plan = plans.get(b.property_id)?.plan;
         if (!plan) return b;
-        const calculated = pricingPlanService.calculatePrice(plan, {
+        const calculated = pricingPlanService.quotePrice(plan, {
           startAt: new Date(b.start_at),
           endAt: new Date(b.end_at),
           guestCount: b.guest_count || 1,
         });
         // Existing bookings keep their recorded charges when the price plan changes.
-        return calculated.total === Number(b.total) - Number(b.checkout_surcharge ?? 0) && calculated.subtotal === Number(b.subtotal)
+        return calculated && calculated.total === Number(b.total) - Number(b.checkout_surcharge ?? 0) && calculated.subtotal === Number(b.subtotal)
           ? { ...b, price_breakdown: calculated }
           : b;
       });
@@ -346,12 +346,12 @@ export async function adminBookingsRoute(app: FastifyInstance) {
       } else if (propertyId && (data as any)?.start_at && (data as any)?.end_at) {
         const plan = await pricingPlanService.getPropertyPlan(propertyId);
         if (plan) {
-          const calculated = pricingPlanService.calculatePrice(plan, {
+          const calculated = pricingPlanService.quotePrice(plan, {
             startAt: new Date((data as any).start_at),
             endAt: new Date((data as any).end_at),
             guestCount: (data as any).guest_count || 1,
           });
-          if (calculated.total === Number(data.total) - Number(data.checkout_surcharge ?? 0) && calculated.subtotal === Number(data.subtotal)) {
+          if (calculated && calculated.total === Number(data.total) - Number(data.checkout_surcharge ?? 0) && calculated.subtotal === Number(data.subtotal)) {
             enriched = { ...enriched, price_breakdown: calculated };
           }
         }
@@ -484,6 +484,12 @@ export async function adminBookingsRoute(app: FastifyInstance) {
         .eq("id", body.room_id)
         .maybeSingle();
 
+      const plan = roomData?.property_id ? await pricingPlanService.getPropertyPlan(roomData.property_id) : null;
+      const calculatedPrice = plan ? pricingPlanService.quotePrice(plan, { startAt, endAt, guestCount }) : null;
+      if (plan && !calculatedPrice) {
+        return reply.code(400).send({ success: false, message: "Không có giá áp dụng cho khung giờ này." });
+      }
+
       // Ensure room capacity accommodates the guest count to prevent DB RPC INVALID_GUEST_COUNT rejection
       if (roomData && guestCount > (roomData.capacity ?? 0)) {
         await supabaseAdmin
@@ -516,48 +522,40 @@ export async function adminBookingsRoute(app: FastifyInstance) {
 
       let finalBooking = Array.isArray(data) ? data[0] : data;
 
-      if (finalBooking?.id && roomData?.property_id) {
-        const plan = await pricingPlanService.getPropertyPlan(roomData.property_id);
-        if (plan) {
-          const calculated = pricingPlanService.calculatePrice(plan, {
-            startAt,
-            endAt,
-            guestCount,
-          });
+      if (finalBooking?.id && calculatedPrice) {
+        const calculated = calculatedPrice;
+        const feeBreakdownNote = `[Chi tiết phí] Tiền phòng: ${new Intl.NumberFormat("vi-VN").format(calculated.room_price)} ₫` +
+          (calculated.extra_guest_fee > 0
+            ? ` | Phụ thu khách thêm: +${new Intl.NumberFormat("vi-VN").format(calculated.extra_guest_fee)} ₫ (${calculated.extra_guest_count} khách, từ người thứ ${calculated.standard_guest_count + 1})`
+            : "") +
+          ` | Bảng giá: ${calculated.pricing_rule_name}`;
 
-          const feeBreakdownNote = `[Chi tiết phí] Tiền phòng: ${new Intl.NumberFormat("vi-VN").format(calculated.room_price)} ₫` +
-            (calculated.extra_guest_fee > 0
-              ? ` | Phụ thu khách thêm: +${new Intl.NumberFormat("vi-VN").format(calculated.extra_guest_fee)} ₫ (${calculated.extra_guest_count} khách, từ người thứ ${calculated.standard_guest_count + 1})`
-              : "") +
-            ` | Bảng giá: ${calculated.pricing_rule_name}`;
+        const combinedNotes = body.notes
+          ? `${body.notes}\n${feeBreakdownNote}`
+          : feeBreakdownNote;
 
-          const combinedNotes = body.notes
-            ? `${body.notes}\n${feeBreakdownNote}`
-            : feeBreakdownNote;
+        const { data: updatedBooking, error: updatePriceErr } =
+          await supabaseAdmin
+            .from("bookings")
+            .update({
+              subtotal: calculated.subtotal,
+              discount: calculated.discount,
+              tax: calculated.tax,
+              total: calculated.total,
+              currency: calculated.currency,
+              host_note: feeBreakdownNote,
+              notes: combinedNotes,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", finalBooking.id)
+            .select()
+            .single();
 
-          const { data: updatedBooking, error: updatePriceErr } =
-            await supabaseAdmin
-              .from("bookings")
-              .update({
-                subtotal: calculated.subtotal,
-                discount: calculated.discount,
-                tax: calculated.tax,
-                total: calculated.total,
-                currency: calculated.currency,
-                host_note: feeBreakdownNote,
-                notes: combinedNotes,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", finalBooking.id)
-              .select()
-              .single();
-
-          if (!updatePriceErr && updatedBooking) {
-            finalBooking = {
-              ...updatedBooking,
-              price_breakdown: calculated,
-            };
-          }
+        if (!updatePriceErr && updatedBooking) {
+          finalBooking = {
+            ...updatedBooking,
+            price_breakdown: calculated,
+          };
         }
       }
 
