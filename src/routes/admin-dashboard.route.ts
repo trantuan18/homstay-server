@@ -1,6 +1,26 @@
 import { FastifyInstance } from "fastify";
 import { authenticate } from "../middleware/auth.js";
 import { supabaseAdmin, createUserSupabaseClient } from "../lib/supabase.js";
+import { roomOccupancyPercent } from "../utils/room-occupancy.js";
+
+const PAGE_SIZE = 500;
+
+async function readDashboardRows<T>(
+  readPage: (start: number, end: number) => PromiseLike<{
+    data: T[] | null;
+    error: { message: string } | null;
+  }>,
+) {
+  const rows: T[] = [];
+  for (let start = 0; ; start += PAGE_SIZE) {
+    const { data, error } = await readPage(start, start + PAGE_SIZE - 1);
+    if (error) return { rows, error };
+    if (!data) break;
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) break;
+  }
+  return { rows, error: null };
+}
 
 async function requireAdmin(request: any, reply: any) {
   const authHeader = request.headers.authorization;
@@ -227,14 +247,17 @@ export async function adminDashboardRoute(app: FastifyInstance) {
 
       let propertiesQuery = supabaseAdmin
         .from("properties")
-        .select("id, status");
+        .select("id, status")
+        .order("id");
 
       if (query.property_id) {
         propertiesQuery = propertiesQuery.eq("id", query.property_id);
       }
 
-      const { data: properties, error: propertiesError } =
-        await propertiesQuery;
+      const { rows: propertyRows, error: propertiesError } =
+        await readDashboardRows((start, end) =>
+          propertiesQuery.range(start, end),
+        );
 
       if (propertiesError) {
         return reply.code(500).send({
@@ -242,8 +265,6 @@ export async function adminDashboardRoute(app: FastifyInstance) {
           message: propertiesError.message,
         });
       }
-
-      const propertyRows = properties ?? [];
 
       const propertyStats = {
         total: propertyRows.length,
@@ -260,13 +281,16 @@ export async function adminDashboardRoute(app: FastifyInstance) {
 
       let roomsQuery = supabaseAdmin
         .from("rooms")
-        .select("id, status, property_id");
+        .select("id, status, property_id")
+        .order("id");
 
       if (query.property_id) {
         roomsQuery = roomsQuery.eq("property_id", query.property_id);
       }
 
-      const { data: rooms, error: roomsError } = await roomsQuery;
+      const { rows: roomRows, error: roomsError } = await readDashboardRows(
+        (start, end) => roomsQuery.range(start, end),
+      );
 
       if (roomsError) {
         return reply.code(500).send({
@@ -275,14 +299,49 @@ export async function adminDashboardRoute(app: FastifyInstance) {
         });
       }
 
-      const roomRows = rooms ?? [];
-
       const roomStats = {
         total: roomRows.length,
         available: roomRows.filter((r) => r.status === "AVAILABLE").length,
         maintenance: roomRows.filter((r) => r.status === "MAINTENANCE").length,
         inactive: roomRows.filter((r) => r.status === "INACTIVE").length,
       };
+
+      const activePropertyIds = new Set(
+        propertyRows.filter((property) => property.status === "ACTIVE").map((property) => property.id),
+      );
+      const activeRoomIds = new Set(
+        roomRows
+          .filter((room) => room.status === "AVAILABLE" && activePropertyIds.has(room.property_id))
+          .map((room) => room.id),
+      );
+      let occupancyPercent: number | null = null;
+      if (activeRoomIds.size > 0) {
+        let occupancyQuery = supabaseAdmin
+          .from("bookings")
+          .select("room_id, start_at, end_at")
+          .in("status", ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"])
+          .gt("end_at", from.toISOString())
+          .lte("start_at", to.toISOString())
+          .order("id");
+
+        if (query.property_id) {
+          occupancyQuery = occupancyQuery.eq("property_id", query.property_id);
+        }
+
+        const { rows: occupancyBookings, error: occupancyError } =
+          await readDashboardRows((start, end) =>
+            occupancyQuery.range(start, end),
+          );
+        if (occupancyError) {
+          return reply.code(500).send({ success: false, message: occupancyError.message });
+        }
+        occupancyPercent = roomOccupancyPercent(
+          activeRoomIds,
+          occupancyBookings,
+          from.getTime(),
+          to.getTime() + 1,
+        );
+      }
 
       /*
        * =========================
@@ -376,6 +435,7 @@ export async function adminDashboardRoute(app: FastifyInstance) {
         properties: propertyStats,
 
         rooms: roomStats,
+        room_occupancy_percent: occupancyPercent,
 
         payments: paymentStats,
       });
